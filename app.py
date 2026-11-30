@@ -1,5 +1,6 @@
 import sqlite3
 from functools import wraps
+import re
 
 from flask import Flask, render_template, request, redirect, url_for, session, flash
 from werkzeug.security import generate_password_hash, check_password_hash
@@ -32,9 +33,24 @@ def register():
         name = request.form["full_name"].strip()
         email = request.form["email"].strip().lower()
         password = request.form["password"]
+        confirm = request.form.get("confirm_password", "")
 
-        if not name or not email or len(password) < 6:
-            flash("Fill all fields. Password must be at least 6 characters.")
+        if not name:
+            flash("Please enter your full name.", "error")
+            return render_template("register.html")
+
+        error = email_error(email)
+        if error:
+            flash(error, "error")
+            return render_template("register.html")
+
+        error = password_error(password)
+        if error:
+            flash(error, "error")
+            return render_template("register.html")
+
+        if password != confirm:
+            flash("The passwords you entered do not match.", "error")
             return render_template("register.html")
 
         conn = get_db()
@@ -45,15 +61,46 @@ def register():
             )
             conn.commit()
         except sqlite3.IntegrityError:
-            flash("This email is already registered.")
+            flash("This email is already registered.", "error")
             return render_template("register.html")
         finally:
             conn.close()
 
-        flash("Registration successful. Please log in.")
+        flash("Registration successful. Please log in.", "success")
         return redirect(url_for("login"))
 
     return render_template("register.html")
+
+EMAIL_PATTERN = re.compile(r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}$")
+
+
+def email_error(email):
+    """Return an error message if the email is not valid, otherwise None."""
+    if not email:
+        return "Please enter your email address."
+    if len(email) > 254:
+        return "The email address is too long."
+    if not EMAIL_PATTERN.match(email):
+        return "Please enter a valid email address, for example name@example.com."
+    if ".." in email:
+        return "The email address must not contain consecutive dots."
+    return None
+
+def password_error(password):
+    """Return an error message if the password is not acceptable, otherwise None."""
+    if len(password) < 8:
+        return "Your password must contain at least 8 characters."
+    if re.search(r"\s", password):
+        return "Your password must not contain spaces."
+    if not re.search(r"[A-Z]", password):
+        return "Your password must include at least one uppercase letter."
+    if not re.search(r"[a-z]", password):
+        return "Your password must include at least one lowercase letter."
+    if not re.search(r"\d", password):
+        return "Your password must include at least one number."
+    if not re.search(r"[^A-Za-z0-9\s]", password):
+        return "Your password must include at least one special character."
+    return None
 
 
 @app.route("/login", methods=["GET", "POST"])
@@ -61,6 +108,10 @@ def login():
     if request.method == "POST":
         email = request.form["email"].strip().lower()
         password = request.form["password"]
+
+        if email_error(email):
+            flash("Please enter a valid email address.", "error")
+            return render_template("login.html")
 
         conn = get_db()
         user = conn.execute("SELECT * FROM users WHERE email = ?", (email,)).fetchone()
@@ -71,7 +122,7 @@ def login():
             session["name"] = user["full_name"]
             return redirect(url_for("exam"))
 
-        flash("Invalid email or password.")
+        flash("Invalid email or password.", "error")
 
     return render_template("login.html")
 

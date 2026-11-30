@@ -1,14 +1,53 @@
-{% extends "base.html" %}
-{% block title %}Register{% endblock %}
-{% block content %}
-<h2>Candidate Registration</h2>
-<form method="post">
-    <label>Full name</label>
-    <input type="text" name="full_name" required>
-    <label>Email</label>
-    <input type="email" name="email" required>
-    <label>Password</label>
-    <input type="password" name="password" minlength="6" required>
-    <button type="submit">Register</button>
+{% extends "auth_base.html" %}
+{% block title %}Create account | SecureExam AI{% endblock %}
+{% block form %}
+<h2>Create your account</h2>
+<p class="sub">Register as a candidate to take secure online examinations.</p>
+
+<form method="post" id="register-form" novalidate>
+    <div class="field">
+        <label for="full_name">Full name</label>
+        <input type="text" id="full_name" name="full_name" placeholder="As shown on your identification" autocomplete="name" required>
+    </div>
+
+    <div class="field">
+        <label for="email">Email address</label>
+        <input type="email" id="email" name="email" placeholder="you@example.com" autocomplete="email" required>
+        <div class="match-msg" id="email-msg"></div>
+    </div>
+
+    <div class="field">
+        <label for="password">Password</label>
+        <div class="input-wrap">
+            <input type="password" id="password" name="password" placeholder="Create a strong password" autocomplete="new-password" required>
+            <button type="button" class="toggle-pw">Show</button>
+        </div>
+        <div class="strength" id="strength" data-level="0"><span></span><span></span><span></span><span></span></div>
+        <div class="strength-label" id="strength-label"></div>
+
+        <ul class="rules" id="rules">
+            <li class="rules-title" style="list-style:none">Your password must contain:</li>
+            <li data-rule="length">At least 8 characters</li>
+            <li data-rule="upper">One uppercase letter (A–Z)</li>
+            <li data-rule="lower">One lowercase letter (a–z)</li>
+            <li data-rule="number">One number (0–9)</li>
+            <li data-rule="special">One special character (for example: ! @ # $ %)</li>
+            <li data-rule="space">No spaces</li>
+        </ul>
+    </div>
+
+    <div class="field">
+        <label for="confirm_password">Confirm password</label>
+        <div class="input-wrap">
+            <input type="password" id="confirm_password" name="confirm_password" placeholder="Re-enter your password" autocomplete="new-password" required>
+            <button type="button" class="toggle-pw">Show</button>
+        </div>
+        <div class="match-msg" id="match-msg"></div>
+    </div>
+
+    <button type="submit" class="submit">Create account</button>
 </form>
+
+<p class="switch">Already registered? <a href="{{ url_for('login') }}">Sign in</a></p>
+<p class="secure-note">🔒 By registering, you consent to proctoring during your examinations.</p>
 {% endblock %}

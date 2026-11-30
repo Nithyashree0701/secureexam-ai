@@ -4,11 +4,16 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>{% block title %}SecureExam AI{% endblock %}</title>
+    <link rel="icon" href="{{ url_for('static', filename='img/logo.svg') }}">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
 </head>
 <body>
-    <nav>
-        <a href="{{ url_for('home') }}"><strong>SecureExam AI</strong></a>
+    <nav class="app-nav">
+        <a href="{{ url_for('home') }}" class="logo">
+            <img src="{{ url_for('static', filename='img/logo.svg') }}" alt="SecureExam AI logo">
+            <span>SecureExam <em>AI</em></span>
+        </a>
         <span>
             {% if session.user_id %}
                 <a href="{{ url_for('exam') }}">Exam</a>
@@ -19,7 +24,7 @@
             {% endif %}
         </span>
     </nav>
-    <main>
+    <main class="page">
         {% with messages = get_flashed_messages() %}
             {% for m in messages %}<div class="flash">{{ m }}</div>{% endfor %}
         {% endwith %}

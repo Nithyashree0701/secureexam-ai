@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{% block title %}SecureExam AI{% endblock %}</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="icon" href="{{ url_for('static', filename='img/logo.svg') }}">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+<div class="auth-layout">
+
+    <aside class="auth-brand">
+        <a href="{{ url_for('home') }}" class="logo">
+        <img src="{{ url_for('static', filename='img/logo.svg') }}" alt="SecureExam AI logo">
+         <span>SecureExam <em>AI</em></span>
+        </a>
+
+        <div class="brand-copy">
+            <h1>Fair exams.<br>Verified candidates.</h1>
+            <p>AI-powered proctoring that protects the integrity of every online examination.</p>
+            <ul class="feature-list">
+                <li>Face recognition and liveness checks</li>
+                <li>Real-time behavior and object monitoring</li>
+                <li>Automated risk scoring with admin review</li>
+            </ul>
+        </div>
+
+        <div class="brand-foot">© 2026 SecureExam AI. All rights reserved.</div>
+    </aside>
+
+    <section class="auth-panel">
+        <div class="auth-card">
+            {% with messages = get_flashed_messages(with_categories=true) %}
+                {% for category, message in messages %}
+                    <div class="alert {{ category }}">{{ message }}</div>
+                {% endfor %}
+            {% endwith %}
+
+            {% block form %}{% endblock %}
+        </div>
+    </section>
+
+</div>
+<script src="{{ url_for('static', filename='js/auth.js') }}"></script>
+</body>
+</html>

@@ -2,13 +2,106 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <title>SecureExam AI</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>SecureExam AI | Trusted Online Exam Proctoring</title>
+    <meta name="description" content="AI-powered online examination security with face recognition, behaviour monitoring and automated risk scoring.">
+    <link rel="icon" href="{{ url_for('static', filename='img/logo.svg') }}">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
 </head>
 <body>
-    {% extends "base.html" %}
-    {% block content %}
-    <h1>SecureExam AI</h1>
-    <p>AI-powered online examination security</p>
-    {% endblock %}
+
+<header class="site-header">
+    <div class="container header-inner">
+        <a href="{{ url_for('home') }}" class="logo">
+            <img src="{{ url_for('static', filename='img/logo.svg') }}" alt="SecureExam AI logo">
+            <span>SecureExam <em>AI</em></span>
+        </a>
+        <nav class="main-nav">
+            <a href="#features">Features</a>
+            <a href="#how-it-works">How it works</a>
+            <a href="{{ url_for('login') }}">Sign in</a>
+            <a href="{{ url_for('register') }}" class="btn btn-primary">Get started</a>
+        </nav>
+    </div>
+</header>
+
+<section class="hero">
+    <div class="container hero-grid">
+        <div>
+            <span class="badge">AI-powered exam integrity</span>
+            <h1>Secure, fair and <span>trusted</span> online examinations.</h1>
+            <p class="lead">SecureExam AI verifies every candidate, monitors the examination in real time, and gives administrators clear evidence to review.</p>
+            <div class="hero-actions">
+                <a href="{{ url_for('register') }}" class="btn btn-primary btn-lg">Create an account</a>
+                <a href="{{ url_for('login') }}" class="btn btn-ghost btn-lg">Sign in</a>
+            </div>
+            <div class="trust">
+                <span>Identity verification</span>
+                <span>Real-time monitoring</span>
+                <span>Human review</span>
+            </div>
+        </div>
+
+        <div class="proctor-card" aria-hidden="true">
+            <div class="proctor-top">Live proctoring <span class="live">Monitoring</span></div>
+            <div class="cam">Candidate camera view</div>
+            <div class="status-row"><span>Identity</span><b>Verified</b></div>
+            <div class="status-row"><span>Liveness check</span><b>Passed</b></div>
+            <div class="status-row"><span>Risk level</span><b class="low">Low</b></div>
+        </div>
+    </div>
+</section>
+
+<section class="section" id="features">
+    <div class="container">
+        <div class="section-head">
+            <h2>Complete protection for every examination</h2>
+            <p>Six layers of intelligent monitoring work together to uphold academic and professional integrity.</p>
+        </div>
+        <div class="grid-3">
+            <div class="card"><div class="icon">🪪</div><h3>Face Recognition</h3><p>Confirms the identity of each candidate before the examination begins.</p></div>
+            <div class="card"><div class="icon">🛡️</div><h3>Liveness and Spoof Detection</h3><p>Identifies printed photographs, replayed videos and other spoofing attempts.</p></div>
+            <div class="card"><div class="icon">👁️</div><h3>Eye and Head Tracking</h3><p>Flags unusual gaze direction and head movement during the examination.</p></div>
+            <div class="card"><div class="icon">📱</div><h3>Object Detection</h3><p>Detects phones, books, notes and other prohibited items in the camera view.</p></div>
+            <div class="card"><div class="icon">🎙️</div><h3>Audio Monitoring</h3><p>Recognises unusual sounds and the presence of multiple voices.</p></div>
+            <div class="card"><div class="icon">🖥️</div><h3>Browser Monitoring</h3><p>Records tab switching, window changes and exits from full-screen mode.</p></div>
+        </div>
+    </div>
+</section>
+
+<section class="section alt" id="how-it-works">
+    <div class="container">
+        <div class="section-head">
+            <h2>How it works</h2>
+            <p>A simple, transparent process from registration to final review.</p>
+        </div>
+        <div class="steps">
+            <div class="step"><div class="num">1</div><h3>Register and consent</h3><p>Create an account and agree to the proctoring terms.</p></div>
+            <div class="step"><div class="num">2</div><h3>Verify identity</h3><p>Complete the face and liveness checks before you start.</p></div>
+            <div class="step"><div class="num">3</div><h3>Take the exam</h3><p>The system monitors the session and records any violations.</p></div>
+            <div class="step"><div class="num">4</div><h3>Administrator review</h3><p>Administrators review the evidence and make the final decision.</p></div>
+        </div>
+    </div>
+</section>
+
+<section class="section" style="padding-bottom:0">
+    <div class="cta">
+        <div class="cta-box">
+            <h2>Ready to run exams you can trust?</h2>
+            <p>Create your account and experience secure, transparent online proctoring.</p>
+            <a href="{{ url_for('register') }}" class="btn btn-primary btn-lg">Get started</a>
+        </div>
+    </div>
+</section>
+
+<footer class="site-footer">
+    <div class="container footer-inner">
+        <span>© 2026 SecureExam AI. All rights reserved.</span>
+        <span>Monitoring data is used only for examination integrity review.</span>
+    </div>
+</footer>
+
 </body>
 </html>
