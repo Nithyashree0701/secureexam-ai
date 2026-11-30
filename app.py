@@ -130,7 +130,35 @@ def login():
 @app.route("/exam")
 @login_required
 def exam():
-    return render_template("exam.html", name=session["name"])
+    """Step 1: consent and system check."""
+    session.pop("consented", None)
+    return render_template("exam_check.html", name=session["name"])
+
+
+@app.route("/exam/start", methods=["POST"])
+@login_required
+def exam_start():
+    if request.form.get("consent") != "on":
+        flash("You must accept the proctoring terms to continue.", "error")
+        return redirect(url_for("exam"))
+    session["consented"] = True
+    return redirect(url_for("exam_session"))
+
+
+@app.route("/exam/session")
+@login_required
+def exam_session():
+    """Step 2: the exam itself."""
+    if not session.get("consented"):
+        return redirect(url_for("exam"))
+    return render_template("exam_session.html", name=session["name"])
+
+
+@app.route("/exam/finish", methods=["POST"])
+@login_required
+def exam_finish():
+    session.pop("consented", None)
+    return render_template("exam_done.html", name=session["name"])
 
 
 @app.route("/logout")

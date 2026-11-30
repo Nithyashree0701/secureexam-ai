@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}Exam submitted | SecureExam AI{% endblock %}
+{% block main_class %}page{% endblock %}
+{% block content %}
+<div class="panel" style="text-align:center">
+    <h2>Exam submitted</h2>
+    <p class="sub">Thank you, {{ name }}. Your responses have been recorded and your session will be reviewed by an administrator.</p>
+    <a href="{{ url_for('logout') }}" class="btn btn-primary">Sign out</a>
+</div>
+{% endblock %}

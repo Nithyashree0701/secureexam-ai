@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}System check | SecureExam AI{% endblock %}
+{% block content %}
+<div class="panel">
+    <h2>System check</h2>
+    <p class="sub">Welcome, {{ name }}. Please confirm that your camera and microphone work before you begin.</p>
+
+    <div class="check-grid">
+        <div>
+            <div class="video-box">
+                <video id="preview" autoplay muted playsinline></video>
+                <div class="placeholder" id="cam-placeholder">Click "Test camera and microphone" to begin.</div>
+            </div>
+            <div class="mic-bar"><div id="mic-level"></div></div>
+            <p class="hint">Speak normally. The green bar should move when you talk.</p>
+            <button type="button" class="btn btn-ghost" id="test-btn">Test camera and microphone</button>
+        </div>
+
+        <div>
+            <div class="check-item"><span>Camera</span><span class="pill wait" id="cam-status">Not tested</span></div>
+            <div class="check-item"><span>Microphone</span><span class="pill wait" id="mic-status">Not tested</span></div>
+            <div class="check-item"><span>Full-screen support</span><span class="pill wait" id="fs-status">Checking</span></div>
+
+            <form method="post" action="{{ url_for('exam_start') }}">
+                <div class="consent-box">
+                    <strong>Proctoring notice</strong>
+                    <ul>
+                        <li>Your camera, microphone and browser activity are monitored during the exam.</li>
+                        <li>Violations are recorded with evidence for administrator review.</li>
+                        <li>Data is used only to protect examination integrity.</li>
+                    </ul>
+                    <label><input type="checkbox" name="consent" id="consent"> I understand and agree to be monitored.</label>
+                </div>
+                <button type="submit" class="btn btn-primary btn-lg" id="continue-btn" disabled style="width:100%">Continue to exam</button>
+            </form>
+        </div>
+    </div>
+</div>
+<script src="{{ url_for('static', filename='js/check.js') }}"></script>
+{% endblock %}

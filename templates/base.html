@@ -24,7 +24,7 @@
             {% endif %}
         </span>
     </nav>
-    <main class="page">
+    <main class="{% block main_class %}page-wide{% endblock %}">
         {% with messages = get_flashed_messages() %}
             {% for m in messages %}<div class="flash">{{ m }}</div>{% endfor %}
         {% endwith %}

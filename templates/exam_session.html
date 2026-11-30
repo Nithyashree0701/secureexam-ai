@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% block title %}Examination | SecureExam AI{% endblock %}
+{% block content %}
+
+<div class="overlay" id="begin-overlay">
+    <div class="overlay-card">
+        <h2>Ready to begin?</h2>
+        <p>The exam will open in full screen and the timer will start. Leaving full screen or switching tabs will be recorded.</p>
+        <button type="button" class="btn btn-primary btn-lg" id="begin-btn">Begin exam</button>
+    </div>
+</div>
+
+<div class="exam-top">
+    <div>
+        <h2 style="font-size:22px">Sample Examination</h2>
+        <span style="font-size:14px;color:var(--muted)">Candidate: {{ name }}</span>
+    </div>
+    <div class="timer" id="timer">30:00</div>
+</div>
+
+<div class="exam-layout">
+    <form method="post" action="{{ url_for('exam_finish') }}" class="panel" id="exam-form">
+        <div class="question">
+            <h3>1. Which protocol is used to load secure web pages?</h3>
+            <label><input type="radio" name="q1" value="a"> HTTP</label>
+            <label><input type="radio" name="q1" value="b"> HTTPS</label>
+            <label><input type="radio" name="q1" value="c"> FTP</label>
+            <label><input type="radio" name="q1" value="d"> SMTP</label>
+        </div>
+        <div class="question">
+            <h3>2. What does CPU stand for?</h3>
+            <label><input type="radio" name="q2" value="a"> Central Processing Unit</label>
+            <label><input type="radio" name="q2" value="b"> Computer Personal Unit</label>
+            <label><input type="radio" name="q2" value="c"> Central Program Utility</label>
+            <label><input type="radio" name="q2" value="d"> Control Processing Unit</label>
+        </div>
+        <div class="question">
+            <h3>3. Which language is mainly used to style web pages?</h3>
+            <label><input type="radio" name="q3" value="a"> Python</label>
+            <label><input type="radio" name="q3" value="b"> CSS</label>
+            <label><input type="radio" name="q3" value="c"> SQL</label>
+            <label><input type="radio" name="q3" value="d"> Java</label>
+        </div>
+        <button type="submit" class="btn btn-primary btn-lg">Submit exam</button>
+    </form>
+
+    <aside class="side-cam panel">
+        <div class="video-box"><video id="cam" autoplay muted playsinline></video></div>
+        <div class="rec">Recording in progress</div>
+        <p class="hint" style="margin-top:10px">Keep your face visible and stay in the camera view.</p>
+    </aside>
+</div>
+
+<script src="{{ url_for('static', filename='js/exam.js') }}"></script>
+{% endblock %}
