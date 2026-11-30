@@ -1,0 +1,8 @@
+body { font-family: Arial, sans-serif; margin: 0; background: #f4f6f9; color: #222; }
+nav { display: flex; justify-content: space-between; padding: 14px 28px; background: #1f3b73; }
+nav a { color: #fff; text-decoration: none; margin-left: 16px; }
+main { max-width: 480px; margin: 40px auto; background: #fff; padding: 28px; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,.08); }
+label { display: block; margin-top: 14px; font-weight: bold; }
+input { width: 100%; padding: 10px; margin-top: 6px; box-sizing: border-box; }
+button, .btn { display: inline-block; margin-top: 18px; padding: 10px 18px; background: #1f3b73; color: #fff; border: 0; border-radius: 5px; cursor: pointer; text-decoration: none; }
+.flash { background: #fff3cd; padding: 10px; border-radius: 5px; margin-bottom: 12px; }
