@@ -67,3 +67,14 @@ def from_bytes(blob):
 def similarity(a, b):
     """Cosine similarity of two normalised embeddings."""
     return float(np.dot(a, b))
+
+def get_face_box(image):
+    """Return (x, y, w, h) of the single detected face, or None."""
+    _load_models()
+    height, width = image.shape[:2]
+    _detector.setInputSize((width, height))
+    _, faces = _detector.detect(image)
+    if faces is None or len(faces) != 1:
+        return None
+    x, y, w, h = faces[0][:4]
+    return int(x), int(y), int(w), int(h)

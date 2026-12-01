@@ -3,15 +3,13 @@ from functools import wraps
 import re
 import time
 from pathlib import Path
-from modules import face_auth, objects
-from modules import face_auth, objects, audio
 import random
 import secrets
-
+from modules import face_auth, objects, audio, deepfake
 import cv2
 import numpy as np
 from flask import Flask, render_template, request, redirect, url_for, session, flash, jsonify
-from modules import face_auth
+
 
 from werkzeug.security import generate_password_hash, check_password_hash
 
@@ -43,6 +41,7 @@ VIOLATIONS = {
     "LOUD_NOISE": 1,
     "SPEECH_DETECTED": 2,
     "MULTIPLE_VOICES": 3,
+    "DEEPFAKE_SUSPECTED": 3,
 }
 CHALLENGES = ["BLINK", "TURN_LEFT", "TURN_RIGHT"]
 
@@ -379,6 +378,27 @@ def api_audio_analyze():
     except Exception:
         return jsonify(ok=False, message="Audio could not be analysed."), 400
     return jsonify(ok=True, **result)
+
+@app.route("/api/deepfake", methods=["POST"])
+@login_required
+def api_deepfake():
+    if not session.get("attempt_id"):
+        return jsonify(ok=False, message="No active exam."), 400
+
+    data = request.get_json(silent=True) or {}
+    image = face_auth.decode_image(data.get("image", ""))
+    if image is None:
+        return jsonify(ok=False, message="The image could not be read."), 400
+
+    try:
+        value = deepfake.score(image)
+    except Exception:
+        return jsonify(ok=False, message="Deepfake check unavailable."), 500
+
+    if value is None:
+        return jsonify(ok=True, checked=False)
+    # score is included for testing only; remove it from the final version
+    return jsonify(ok=True, checked=True, suspicious=value >= deepfake.THRESHOLD, score=value)
 
 if __name__ == "__main__":
     app.run(debug=True)

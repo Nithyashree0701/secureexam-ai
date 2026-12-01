@@ -25,6 +25,7 @@ function startTimer() {
 }
 
 function stopCamera() {
+    stopDeepfakeMonitoring();
     stopAudioMonitoring();
     stopObjectMonitoring();
     stopBrowserMonitoring();
@@ -51,6 +52,7 @@ document.getElementById("begin-btn").addEventListener("click", async function ()
     startBrowserMonitoring();
     startObjectMonitoring(document.getElementById("cam"));
     startAudioMonitoring(stream);
+    startDeepfakeMonitoring(document.getElementById("cam"));
 });
 
 examForm.addEventListener("submit", stopCamera);
