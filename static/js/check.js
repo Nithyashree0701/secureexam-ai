@@ -56,17 +56,53 @@ testBtn.addEventListener("click", async function () {
 
 verifyBtn.addEventListener("click", async function () {
     var msg = document.getElementById("face-msg");
+    var banner = document.getElementById("challenge");
+
+    function showMsg(text, ok) {
+        msg.textContent = text;
+        msg.className = "match-msg " + (ok ? "ok" : "bad");
+    }
+
     verifyBtn.disabled = true;
-    msg.textContent = "Verifying...";
-    msg.className = "match-msg";
+    face.ok = false;
+    updateContinue();
+    document.getElementById("face-status").className = "pill wait";
+    document.getElementById("face-status").textContent = "In progress";
+    showMsg("", true);
 
-    var result = await postJSON("/api/face/verify", { image: captureFrame(video) });
+    try {
+        var start = await postJSON("/api/liveness/start", {});
+        if (!start.ok) throw new Error("start failed");
 
-    face.ok = result.ok;
-    setPill("face-status", result.ok, result.ok ? "Verified" : "Not verified");
-    msg.textContent = result.message + (result.score !== undefined ? " (score " + result.score + ")" : "");
-    msg.className = "match-msg " + (result.ok ? "ok" : "bad");
-    verifyBtn.disabled = result.ok;
+        banner.classList.remove("hidden");
+        var outcome = await runLiveness(video, start.steps, {
+            steps: start.steps,
+            prompt: function (text) { banner.textContent = text; }
+        });
+        banner.classList.add("hidden");
+
+        if (!outcome.ok) {
+            setPill("face-status", false, "Not verified");
+            showMsg(outcome.message, false);
+            verifyBtn.disabled = false;
+            return;
+        }
+
+        showMsg("Checking your identity...", true);
+        var result = await postJSON("/api/liveness/complete", {
+            nonce: start.nonce, steps: start.steps, image: outcome.image
+        });
+
+        face.ok = result.ok;
+        setPill("face-status", result.ok, result.ok ? "Verified" : "Not verified");
+        showMsg(result.message, result.ok);
+        verifyBtn.disabled = result.ok;
+    } catch (e) {
+        banner.classList.add("hidden");
+        setPill("face-status", false, "Not verified");
+        showMsg("Something went wrong. Please try again.", false);
+        verifyBtn.disabled = false;
+    }
     updateContinue();
 });
 

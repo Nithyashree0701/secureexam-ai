@@ -10,6 +10,7 @@
             <div class="video-box">
                 <video id="preview" autoplay muted playsinline></video>
                 <div class="placeholder" id="cam-placeholder">Click "Test camera and microphone" to begin.</div>
+                <div class="challenge hidden" id="challenge"></div>
             </div>
             <div class="mic-bar"><div id="mic-level"></div></div>
             <p class="hint">Speak normally. The green bar should move when you talk.</p>
@@ -22,7 +23,7 @@
             <div class="check-item"><span>Full-screen support</span><span class="pill wait" id="fs-status">Checking</span></div>
 
             <div class="check-item"><span>Face verification</span><span class="pill wait" id="face-status">Not verified</span></div>
-            <button type="button" class="btn btn-ghost" id="verify-btn" style="width:100%;margin-top:14px" disabled>Verify my face</button>
+            <button type="button" class="btn btn-ghost" id="verify-btn" style="width:100%;margin-top:14px" disabled>Start face and liveness check</button>
             <div class="match-msg" id="face-msg" style="margin-bottom:10px;font-size:13px"></div>
 
             <form method="post" action="{{ url_for('exam_start') }}">
@@ -40,6 +41,9 @@
         </div>
     </div>
 </div>
+
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh@0.4.1633559619/face_mesh.js" crossorigin="anonymous"></script>
 <script src="{{ url_for('static', filename='js/face.js') }}"></script>
+<script src="{{ url_for('static', filename='js/liveness.js') }}"></script>
 <script src="{{ url_for('static', filename='js/check.js') }}"></script>
 {% endblock %}

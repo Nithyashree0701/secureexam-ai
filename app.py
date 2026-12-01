@@ -5,6 +5,8 @@ import time
 from pathlib import Path
 from modules import face_auth, objects
 from modules import face_auth, objects, audio
+import random
+import secrets
 
 import cv2
 import numpy as np
@@ -42,6 +44,7 @@ VIOLATIONS = {
     "SPEECH_DETECTED": 2,
     "MULTIPLE_VOICES": 3,
 }
+CHALLENGES = ["BLINK", "TURN_LEFT", "TURN_RIGHT"]
 
 init_db()
 
@@ -177,6 +180,7 @@ def exam():
     session.pop("consented", None)
     session.pop("face_verified", None)
     session.pop("attempt_id", None)
+    session.pop("liveness", None)
     return render_template("exam_check.html", name=session["name"])
 
 
@@ -269,16 +273,38 @@ def api_face_enroll():
     return jsonify(ok=True, message="Face enrolled successfully.")
 
 
-@app.route("/api/face/verify", methods=["POST"])
+@app.route("/api/liveness/start", methods=["POST"])
 @login_required
-def api_face_verify():
+def api_liveness_start():
+    steps = CHALLENGES[:]
+    random.shuffle(steps)
+    session.pop("face_verified", None)
+    session["liveness"] = {"nonce": secrets.token_hex(8), "steps": steps, "started": time.time()}
+    return jsonify(ok=True, steps=steps, nonce=session["liveness"]["nonce"])
+
+
+@app.route("/api/liveness/complete", methods=["POST"])
+@login_required
+def api_liveness_complete():
+    data = request.get_json(silent=True) or {}
+    state = session.pop("liveness", None)      # one use only
+    session.pop("face_verified", None)
+
+    if not state or data.get("nonce") != state["nonce"]:
+        return jsonify(ok=False, message="The liveness session expired. Please try again."), 400
+    if data.get("steps") != state["steps"]:
+        return jsonify(ok=False, message="The liveness challenges were not completed.")
+
+    elapsed = time.time() - state["started"]
+    if elapsed < 3 or elapsed > 120:
+        return jsonify(ok=False, message="The liveness check timed out. Please try again.")
+
     conn = get_db()
     row = conn.execute("SELECT face_embedding FROM users WHERE id = ?", (session["user_id"],)).fetchone()
     conn.close()
     if row is None or row["face_embedding"] is None:
         return jsonify(ok=False, message="No enrolled face found."), 400
 
-    data = request.get_json(silent=True) or {}
     image = face_auth.decode_image(data.get("image", ""))
     if image is None:
         return jsonify(ok=False, message="The image could not be read."), 400
@@ -288,12 +314,11 @@ def api_face_verify():
         return jsonify(ok=False, message=error)
 
     score = face_auth.similarity(embedding, face_auth.from_bytes(row["face_embedding"]))
-    matched = score >= face_auth.MATCH_THRESHOLD
-    session["face_verified"] = matched
+    if score < face_auth.MATCH_THRESHOLD:
+        return jsonify(ok=False, message="Face does not match the registered candidate.")
 
-    if matched:
-        return jsonify(ok=True, message="Identity verified.", score=round(score, 2))
-    return jsonify(ok=False, message="Face does not match the registered candidate.", score=round(score, 2))
+    session["face_verified"] = True
+    return jsonify(ok=True, message="Identity and liveness verified.")
 
 @app.route("/api/violation", methods=["POST"])
 @login_required
