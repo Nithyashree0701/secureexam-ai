@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block title %}{{ 'Edit exam' if exam else 'Create exam' }} | SecureExam AI{% endblock %}
+{% block main_class %}page-narrow{% endblock %}
+{% block content %}
+<p><a href="{{ url_for('admin_exams') }}">&larr; Back to exams</a></p>
+<div class="panel">
+    <h2>{{ 'Edit exam' if exam else 'Create exam' }}</h2>
+    <p class="sub">Candidates can start the exam only between the opening and closing times. Each candidate then gets the full duration, or until the closing time, whichever comes first.</p>
+
+    <form method="post">
+        <div class="field">
+            <label for="title">Exam title</label>
+            <input type="text" id="title" name="title" maxlength="150" value="{{ form.title }}" required>
+        </div>
+        <div class="field">
+            <label for="description">Description (optional)</label>
+            <textarea id="description" name="description" rows="3" maxlength="500">{{ form.description }}</textarea>
+        </div>
+        <div class="field">
+            <label for="duration">Duration (minutes)</label>
+            <input type="number" id="duration" name="duration" min="1" max="600" value="{{ form.duration }}" required>
+        </div>
+        <div class="form-row">
+            <div class="field">
+                <label for="start">Opens at</label>
+                <input type="datetime-local" id="start" name="start" value="{{ form.start }}" required>
+            </div>
+            <div class="field">
+                <label for="end">Closes at</label>
+                <input type="datetime-local" id="end" name="end" value="{{ form.end }}" required>
+            </div>
+        </div>
+        <button type="submit" class="submit">{{ 'Save changes' if exam else 'Create exam and add questions' }}</button>
+    </form>
+</div>
+{% endblock %}

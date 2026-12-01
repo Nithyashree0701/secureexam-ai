@@ -1,16 +1,18 @@
 {% extends "base.html" %}
-{% block title %}Examination | SecureExam AI{% endblock %}
+{% block title %}{{ exam.title }} | SecureExam AI{% endblock %}
+{% block main_class %}gate-wrap{% endblock %}
 {% block content %}
 
 <div class="warning-banner hidden" id="warning-banner" role="alert"></div>
 
 <div class="overlay" id="begin-overlay">
-    <div class="overlay-card">
-        <h2>Ready to begin?</h2>
-        <p>The exam will open in full screen and the timer will start. Leaving full screen or switching tabs will be recorded.</p>
+    <div class="overlay-card" style="max-width:520px">
+        <h2>{{ exam.title }}</h2>
+        <p>Duration: {{ exam.duration_minutes }} minutes. <strong>Your timer is already running</strong>, so please begin now. The exam opens in full screen. Leaving full screen or switching tabs will be recorded.</p>
         <button type="button" class="btn btn-primary btn-lg" id="begin-btn">Begin exam</button>
     </div>
 </div>
+
 <div class="overlay hidden" id="fullscreen-overlay">
     <div class="overlay-card">
         <h2>Full screen required</h2>
@@ -19,50 +21,74 @@
     </div>
 </div>
 
-<div class="exam-top">
-    <div>
-        <h2 style="font-size:22px">Sample Examination</h2>
-        <span style="font-size:14px;color:var(--muted)">Candidate: {{ name }}</span>
+<div class="overlay hidden" id="submit-modal">
+    <div class="overlay-card" style="max-width:480px">
+        <h2>Submit your exam?</h2>
+        <p>You cannot change your answers after submitting.</p>
+        <table class="table" style="text-align:left;margin-bottom:20px">
+            <tr><td>Answered</td><td><strong id="sum-answered">0</strong></td></tr>
+            <tr><td>Not answered</td><td><strong id="sum-notanswered">0</strong></td></tr>
+            <tr><td>Marked for review</td><td><strong id="sum-marked">0</strong></td></tr>
+            <tr><td>Not visited</td><td><strong id="sum-notvisited">0</strong></td></tr>
+        </table>
+        <button type="button" class="gbtn plain" id="cancel-submit">Go back</button>
+        <button type="button" class="gbtn green" id="confirm-submit">Yes, submit</button>
     </div>
-    <div class="timer" id="timer">30:00</div>
 </div>
 
-<div class="exam-layout">
-    <form method="post" action="{{ url_for('exam_finish') }}" class="panel" id="exam-form">
-        <div class="question">
-            <h3>1. Which protocol is used to load secure web pages?</h3>
-            <label><input type="radio" name="q1" value="a"> HTTP</label>
-            <label><input type="radio" name="q1" value="b"> HTTPS</label>
-            <label><input type="radio" name="q1" value="c"> FTP</label>
-            <label><input type="radio" name="q1" value="d"> SMTP</label>
-        </div>
-        <div class="question">
-            <h3>2. What does CPU stand for?</h3>
-            <label><input type="radio" name="q2" value="a"> Central Processing Unit</label>
-            <label><input type="radio" name="q2" value="b"> Computer Personal Unit</label>
-            <label><input type="radio" name="q2" value="c"> Central Program Utility</label>
-            <label><input type="radio" name="q2" value="d"> Control Processing Unit</label>
-        </div>
-        <div class="question">
-            <h3>3. Which language is mainly used to style web pages?</h3>
-            <label><input type="radio" name="q3" value="a"> Python</label>
-            <label><input type="radio" name="q3" value="b"> CSS</label>
-            <label><input type="radio" name="q3" value="c"> SQL</label>
-            <label><input type="radio" name="q3" value="d"> Java</label>
-        </div>
-        <button type="submit" class="btn btn-primary btn-lg">Submit exam</button>
-    </form>
+<div class="gate-top">
+    <div>
+        <strong>{{ exam.title }}</strong>
+        <span class="cand">Candidate: {{ name }}</span>
+    </div>
+    <div class="timer" id="timer">--:--:--</div>
+</div>
 
-    <aside class="side-cam panel">
-        <div class="video-box"><video id="cam" autoplay muted playsinline></video></div>
-        <div class="rec">Recording in progress</div>
-        <div class="check-item"><span>Monitor</span><span class="pill wait" id="monitor-status">Not started</span></div>
-        <div class="check-item"><span>Audio</span><span class="pill wait" id="audio-status">Not started</span></div>
-        <div class="check-item"><span>Warnings recorded</span><strong id="violation-count">0</strong></div>
-        <p class="hint" style="margin-top:10px">Keep your face visible and look at the screen. Warnings are reviewed by an administrator.</p>
+<div class="gate-layout">
+    <section class="panel">
+        <div class="gate-q-head">
+            <h3 id="q-number">Question</h3>
+            <span id="q-marks"></span>
+        </div>
+        <div class="q-text" id="q-text"></div>
+        <div id="q-options"></div>
+
+        <div class="gate-actions">
+            <button type="button" class="gbtn plain" id="btn-prev">&larr; Previous</button>
+            <button type="button" class="gbtn plain" id="btn-clear">Clear response</button>
+            <span class="spacer"></span>
+            <button type="button" class="gbtn purple" id="btn-mark">Mark for review &amp; next</button>
+            <button type="button" class="gbtn green" id="btn-save">Save &amp; next</button>
+        </div>
+    </section>
+
+    <aside class="gate-side">
+        <div class="panel">
+            <div class="video-box"><video id="cam" autoplay muted playsinline></video></div>
+            <div class="rec">Recording in progress</div>
+            <div class="check-item"><span>Monitor</span><span class="pill wait" id="monitor-status">Not started</span></div>
+            <div class="check-item"><span>Audio</span><span class="pill wait" id="audio-status">Not started</span></div>
+            <div class="check-item"><span>Warnings recorded</span><strong id="violation-count">0</strong></div>
+        </div>
+
+        <div class="panel">
+            <h3 style="font-size:16px;margin-bottom:12px">Question palette</h3>
+            <div class="legend">
+                <div><i class="sw st-nv" id="n-nv">0</i> Not visited</div>
+                <div><i class="sw st-na" id="n-na">0</i> Not answered</div>
+                <div><i class="sw st-an" id="n-an">0</i> Answered</div>
+                <div><i class="sw st-mk" id="n-mk">0</i> Marked for review</div>
+                <div style="grid-column:1 / -1"><i class="sw st-am" id="n-am">0</i> Answered and marked for review</div>
+            </div>
+            <div class="palette" id="palette"></div>
+            <button type="button" class="gbtn green" id="btn-submit" style="width:100%;margin-top:14px">Submit exam</button>
+        </div>
     </aside>
 </div>
 
+<form method="post" action="{{ url_for('exam_finish') }}" id="exam-form"></form>
+
+<script type="application/json" id="exam-data">{{ data|tojson }}</script>
 <script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh@0.4.1633559619/face_mesh.js" crossorigin="anonymous"></script>
 <script src="{{ url_for('static', filename='js/face.js') }}"></script>
 <script src="{{ url_for('static', filename='js/monitor.js') }}"></script>

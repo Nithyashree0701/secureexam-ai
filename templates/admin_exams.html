@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}Exams | SecureExam AI{% endblock %}
+{% block content %}
+<div class="panel">
+    <div class="admin-bar">
+        <h2>Exams</h2>
+        <a class="btn btn-primary btn-sm" href="{{ url_for('admin_exam_form') }}">+ Create exam</a>
+    </div>
+    {% if exams %}
+    <div class="table-wrap">
+    <table class="table">
+        <thead><tr><th>Exam</th><th>Access window</th><th>Duration</th><th>Questions</th><th>Status</th><th>Actions</th></tr></thead>
+        <tbody>
+        {% for e in exams %}
+            <tr>
+                <td><strong>{{ e.title }}</strong><br><span class="hint">{{ e.attempts }} attempt(s)</span></td>
+                <td>{{ e.start_time|fmt_dt }}<br><span class="hint">to {{ e.end_time|fmt_dt }}</span></td>
+                <td>{{ e.duration_minutes }} min</td>
+                <td>{{ e.qcount }}<br><span class="hint">{{ "%g"|format(e.total_marks) }} marks</span></td>
+                <td><span class="pill {{ e.pill }}">{{ e.label }}</span></td>
+                <td>
+                    <a href="{{ url_for('admin_exam_questions', exam_id=e.id) }}"><strong>Questions</strong></a> &middot;
+                    <a href="{{ url_for('admin_exam_form', exam_id=e.id) }}">Edit</a><br>
+                    <form class="inline" method="post" action="{{ url_for('admin_exam_publish', exam_id=e.id) }}">
+                        <button class="linkbtn" type="submit">{{ 'Unpublish' if e.published else 'Publish' }}</button>
+                    </form> &middot;
+                    <form class="inline" method="post" action="{{ url_for('admin_exam_delete', exam_id=e.id) }}" onsubmit="return confirm('Delete this exam and its questions?')">
+                        <button class="linkbtn danger" type="submit">Delete</button>
+                    </form>
+                </td>
+            </tr>
+        {% endfor %}
+        </tbody>
+    </table>
+    </div>
+    {% else %}
+        <p class="sub">No exams yet. Click "Create exam" to set up the first one.</p>
+    {% endif %}
+</div>
+{% endblock %}

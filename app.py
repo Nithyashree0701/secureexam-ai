@@ -3,6 +3,7 @@ from functools import wraps
 import re
 import csv
 import io
+from datetime import datetime, timedelta
 
 from flask import abort, Response, send_from_directory
 from modules import risk
@@ -173,6 +174,7 @@ def login():
             session["role"] = user["role"]
             if user["role"] == "admin":
                 return redirect(url_for("admin_dashboard"))
+            return redirect(url_for("student_dashboard"))
             return redirect(url_for("exam"))
 
         flash("Invalid email or password.", "error")
@@ -183,22 +185,34 @@ def login():
 @app.route("/exam")
 @login_required
 def exam():
-    """Step 1: face verification, consent and system check."""
+    """Step 1: face check, consent and system check for the selected exam."""
+    if session.get("role") == "admin":
+        return redirect(url_for("admin_dashboard"))
+    exam_id = session.get("exam_id")
+    if not exam_id:
+        return redirect(url_for("student_dashboard"))
+
     conn = get_db()
     row = conn.execute("SELECT face_embedding FROM users WHERE id = ?", (session["user_id"],)).fetchone()
+    exam_row = conn.execute(
+        "SELECT id, title, duration_minutes FROM exams WHERE id = ? AND published = 1", (exam_id,)
+    ).fetchone()
     conn.close()
 
     if row is None:
         session.clear()
         return redirect(url_for("login"))
+    if exam_row is None:
+        session.pop("exam_id", None)
+        return redirect(url_for("student_dashboard"))
     if row["face_embedding"] is None:
         return redirect(url_for("face_enroll_page"))
 
-    session.pop("consented", None)
-    session.pop("face_verified", None)
-    session.pop("attempt_id", None)
-    session.pop("liveness", None)
-    return render_template("exam_check.html", name=session["name"])
+    for key in ("consented", "face_verified", "attempt_id", "liveness"):
+        session.pop(key, None)
+    return render_template("exam_check.html", name=session["name"], exam=exam_row)
+
+
 
 
 @app.route("/exam/start", methods=["POST"])
@@ -220,15 +234,60 @@ def exam_session():
     """Step 2: the exam itself."""
     if not session.get("consented") or not session.get("face_verified"):
         return redirect(url_for("exam"))
+    exam_id = session.get("exam_id")
+    if not exam_id:
+        return redirect(url_for("student_dashboard"))
 
-    if "attempt_id" not in session:
-        conn = get_db()
-        cur = conn.execute("INSERT INTO exam_attempts (user_id) VALUES (?)", (session["user_id"],))
-        conn.commit()
-        session["attempt_id"] = cur.lastrowid
+    conn = get_db()
+    finalize_overdue(conn)
+    exam_row = conn.execute("SELECT * FROM exams WHERE id = ? AND published = 1", (exam_id,)).fetchone()
+    if exam_row is None:
         conn.close()
+        return redirect(url_for("student_dashboard"))
 
-    return render_template("exam_session.html", name=session["name"])
+    attempt = conn.execute(
+        "SELECT * FROM exam_attempts WHERE user_id = ? AND exam_id = ? ORDER BY id DESC LIMIT 1",
+        (session["user_id"], exam_id),
+    ).fetchone()
+    now = now_local()
+    status = exam_status(exam_row, attempt, now)
+
+    if status in ("completed", "upcoming", "closed"):
+        conn.close()
+        flash("This exam is not available to start.", "error")
+        return redirect(url_for("student_dashboard"))
+
+    if attempt is None:     # first start: the deadline is fixed now and kept on the server
+        deadline = min(now + timedelta(minutes=exam_row["duration_minutes"]), parse_dt(exam_row["end_time"]))
+        cur = conn.execute(
+            "INSERT INTO exam_attempts (user_id, exam_id, deadline) VALUES (?, ?, ?)",
+            (session["user_id"], exam_id, deadline.isoformat(timespec="seconds")),
+        )
+        conn.commit()
+        attempt_id = cur.lastrowid
+    else:                   # resuming after a refresh
+        attempt_id = attempt["id"]
+        deadline = parse_dt(attempt["deadline"])
+
+    questions = conn.execute(
+        "SELECT id, text, option_a, option_b, option_c, option_d, marks, negative "
+        "FROM questions WHERE exam_id = ? ORDER BY position, id", (exam_id,)
+    ).fetchall()
+    saved = conn.execute(
+        "SELECT question_id, selected, marked FROM answers WHERE attempt_id = ?", (attempt_id,)
+    ).fetchall()
+    conn.close()
+
+    session["attempt_id"] = attempt_id
+    payload = {
+        "remaining": max(0, int((deadline - now_local()).total_seconds())),
+        "questions": [{
+            "id": q["id"], "text": q["text"], "marks": q["marks"], "negative": q["negative"],
+            "options": [["a", q["option_a"]], ["b", q["option_b"]], ["c", q["option_c"]], ["d", q["option_d"]]],
+        } for q in questions],
+        "answers": {str(r["question_id"]): {"selected": r["selected"], "marked": bool(r["marked"])} for r in saved},
+    }
+    return render_template("exam_session.html", name=session["name"], exam=exam_row, data=payload)
 
 
 @app.route("/exam/finish", methods=["POST"])
@@ -238,18 +297,17 @@ def exam_finish():
     suspended = False
     if attempt_id:
         conn = get_db()
-        row = conn.execute(
+        owned = conn.execute(
             "SELECT suspended FROM exam_attempts WHERE id = ? AND user_id = ?",
             (attempt_id, session["user_id"]),
         ).fetchone()
-        suspended = bool(row and row["suspended"])
-        conn.execute(
-            "UPDATE exam_attempts SET ended_at = CURRENT_TIMESTAMP WHERE id = ? AND user_id = ?",
-            (attempt_id, session["user_id"]),
-        )
-        conn.commit()
+        if owned:
+            suspended = bool(owned["suspended"])
+            grade_attempt(conn, attempt_id)
+            conn.commit()
         conn.close()
-    session.pop("consented", None)
+    for key in ("consented", "face_verified", "exam_id"):
+        session.pop(key, None)
     return render_template("exam_done.html", name=session["name"], suspended=suspended)
 
 @app.route("/logout")
@@ -572,6 +630,431 @@ def admin_export():
                          STATUS_LABELS.get(r["review_status"], r["review_status"])])
     return Response(out.getvalue(), mimetype="text/csv",
                     headers={"Content-Disposition": "attachment; filename=secureexam_report.csv"})
+
+DT_FORMAT = "%Y-%m-%dT%H:%M"      # format of the browser's datetime-local input
+
+EXAM_PILLS = {
+    "open": ("Open now", "ok"),
+    "inprogress": ("In progress", "warn"),
+    "upcoming": ("Upcoming", "wait"),
+    "closed": ("Closed", "bad"),
+    "completed": ("Completed", "ok"),
+}
+
+
+def now_local():
+    return datetime.now().replace(microsecond=0)
+
+
+def parse_dt(value):
+    return datetime.fromisoformat(value)
+
+
+def pretty(value):
+    try:
+        return parse_dt(value).strftime("%d %b %Y, %I:%M %p")
+    except (TypeError, ValueError):
+        return value or ""
+
+
+@app.template_filter("fmt_dt")
+def fmt_dt(value):
+    return pretty(value)
+
+
+def exam_status(exam, attempt, now):
+    if attempt and attempt["submitted"]:
+        return "completed"
+    if attempt:
+        return "inprogress"
+    if now < parse_dt(exam["start_time"]):
+        return "upcoming"
+    if now > parse_dt(exam["end_time"]):
+        return "closed"
+    return "open"
+
+
+def grade_attempt(conn, attempt_id):
+    """Score an attempt on the server and mark it submitted. Safe to call twice."""
+    attempt = conn.execute(
+        "SELECT exam_id, submitted FROM exam_attempts WHERE id = ?", (attempt_id,)
+    ).fetchone()
+    if attempt is None or attempt["exam_id"] is None or attempt["submitted"]:
+        return
+    rows = conn.execute("""
+        SELECT q.marks, q.negative, q.correct, a.selected
+        FROM questions q
+        LEFT JOIN answers a ON a.question_id = q.id AND a.attempt_id = ?
+        WHERE q.exam_id = ?
+    """, (attempt_id, attempt["exam_id"])).fetchall()
+
+    score = total = 0.0
+    for r in rows:
+        total += r["marks"]
+        if r["selected"]:
+            score += r["marks"] if r["selected"] == r["correct"] else -r["negative"]
+    conn.execute(
+        "UPDATE exam_attempts SET submitted = 1, score = ?, total_marks = ?, "
+        "ended_at = COALESCE(ended_at, CURRENT_TIMESTAMP) WHERE id = ?",
+        (round(score, 2), total, attempt_id),
+    )
+
+
+def finalize_overdue(conn):
+    """Auto-submit attempts whose time has run out (for example, the browser was closed)."""
+    now = now_local().isoformat(timespec="seconds")
+    rows = conn.execute(
+        "SELECT id FROM exam_attempts WHERE submitted = 0 AND exam_id IS NOT NULL "
+        "AND deadline IS NOT NULL AND deadline < ?", (now,)
+    ).fetchall()
+    for r in rows:
+        grade_attempt(conn, r["id"])
+    conn.commit()
+
+@app.route("/student")
+@login_required
+def student_dashboard():
+    if session.get("role") == "admin":
+        return redirect(url_for("admin_dashboard"))
+
+    conn = get_db()
+    finalize_overdue(conn)
+    exams = conn.execute("""
+        SELECT e.*,
+               (SELECT COUNT(*) FROM questions q WHERE q.exam_id = e.id) AS qcount,
+               (SELECT COALESCE(SUM(marks), 0) FROM questions q WHERE q.exam_id = e.id) AS total_marks
+        FROM exams e WHERE e.published = 1 ORDER BY e.start_time DESC
+    """).fetchall()
+    attempts = conn.execute(
+        "SELECT * FROM exam_attempts WHERE user_id = ? AND exam_id IS NOT NULL ORDER BY id",
+        (session["user_id"],),
+    ).fetchall()
+    result_rows = conn.execute("""
+        SELECT a.id, a.score, a.total_marks, a.suspended, a.review_status,
+               datetime(a.started_at, 'localtime') AS started, e.title
+        FROM exam_attempts a JOIN exams e ON e.id = a.exam_id
+        WHERE a.user_id = ? AND a.submitted = 1 ORDER BY a.id DESC
+    """, (session["user_id"],)).fetchall()
+    conn.close()
+
+    latest = {a["exam_id"]: a for a in attempts}
+    now = now_local()
+    cards = [{**dict(e), "status": exam_status(e, latest.get(e["id"]), now)} for e in exams]
+
+    results = []
+    for r in result_rows:
+        d = dict(r)
+        d["hidden"] = r["review_status"] == "confirmed" or (r["suspended"] and r["review_status"] == "pending")
+        d["percent"] = round(100 * r["score"] / r["total_marks"], 1) if r["total_marks"] else 0
+        results.append(d)
+
+    shown = [r["percent"] for r in results if not r["hidden"]]
+    stats = {
+        "open": sum(1 for c in cards if c["status"] in ("open", "inprogress")),
+        "upcoming": sum(1 for c in cards if c["status"] == "upcoming"),
+        "completed": len(results),
+        "average": round(sum(shown) / len(shown), 1) if shown else None,
+    }
+    return render_template("student_dashboard.html", name=session["name"], cards=cards,
+                           results=results, stats=stats, pills=EXAM_PILLS)
+
+
+@app.route("/exam/select/<int:exam_id>")
+@login_required
+def exam_select(exam_id):
+    if session.get("role") == "admin":
+        abort(403)
+    conn = get_db()
+    finalize_overdue(conn)
+    exam_row = conn.execute("SELECT * FROM exams WHERE id = ? AND published = 1", (exam_id,)).fetchone()
+    if exam_row is None:
+        conn.close()
+        abort(404)
+    attempt = conn.execute(
+        "SELECT * FROM exam_attempts WHERE user_id = ? AND exam_id = ? ORDER BY id DESC LIMIT 1",
+        (session["user_id"], exam_id),
+    ).fetchone()
+    qcount = conn.execute("SELECT COUNT(*) FROM questions WHERE exam_id = ?", (exam_id,)).fetchone()[0]
+    conn.close()
+
+    status = exam_status(exam_row, attempt, now_local())
+    message = None
+    if status == "completed":
+        message = "You have already completed this exam."
+    elif status == "upcoming":
+        message = "This exam opens on " + pretty(exam_row["start_time"]) + "."
+    elif status == "closed":
+        message = "This exam closed on " + pretty(exam_row["end_time"]) + "."
+    elif qcount == 0:
+        message = "This exam has no questions yet."
+    if message:
+        flash(message, "error")
+        return redirect(url_for("student_dashboard"))
+
+    session["exam_id"] = exam_id
+    return redirect(url_for("exam"))
+
+
+@app.route("/api/exam/answer", methods=["POST"])
+@login_required
+def api_exam_answer():
+    attempt_id = session.get("attempt_id")
+    if not attempt_id:
+        return jsonify(ok=False, message="No active exam."), 400
+
+    data = request.get_json(silent=True) or {}
+    try:
+        question_id = int(data.get("question_id"))
+    except (TypeError, ValueError):
+        return jsonify(ok=False, message="Invalid question."), 400
+    selected = data.get("selected")
+    if selected not in (None, "a", "b", "c", "d"):
+        return jsonify(ok=False, message="Invalid answer."), 400
+    marked = 1 if data.get("marked") else 0
+
+    conn = get_db()
+    attempt = conn.execute(
+        "SELECT exam_id, deadline, submitted FROM exam_attempts WHERE id = ? AND user_id = ?",
+        (attempt_id, session["user_id"]),
+    ).fetchone()
+    if (attempt is None or attempt["submitted"]
+            or now_local() > parse_dt(attempt["deadline"]) + timedelta(seconds=5)):
+        conn.close()
+        return jsonify(ok=False, message="The exam time is over. Your answer was not saved."), 403
+
+    valid = conn.execute("SELECT 1 FROM questions WHERE id = ? AND exam_id = ?",
+                         (question_id, attempt["exam_id"])).fetchone()
+    if not valid:
+        conn.close()
+        return jsonify(ok=False, message="Invalid question."), 400
+
+    conn.execute("""
+        INSERT INTO answers (attempt_id, question_id, selected, marked) VALUES (?, ?, ?, ?)
+        ON CONFLICT(attempt_id, question_id)
+        DO UPDATE SET selected = excluded.selected, marked = excluded.marked
+    """, (attempt_id, question_id, selected, marked))
+    conn.commit()
+    conn.close()
+    return jsonify(ok=True)
+
+def read_exam_form():
+    title = request.form.get("title", "").strip()[:150]
+    description = request.form.get("description", "").strip()[:500]
+    try:
+        duration = int(request.form.get("duration", ""))
+        start = datetime.strptime(request.form.get("start", ""), DT_FORMAT)
+        end = datetime.strptime(request.form.get("end", ""), DT_FORMAT)
+    except ValueError:
+        return None, "Please fill in the duration, opening time and closing time."
+    if not title:
+        return None, "Please enter an exam title."
+    if not 1 <= duration <= 600:
+        return None, "The duration must be between 1 and 600 minutes."
+    if end <= start:
+        return None, "The closing time must be after the opening time."
+    return {"title": title, "description": description, "duration": duration,
+            "start": start.isoformat(timespec="seconds"), "end": end.isoformat(timespec="seconds")}, None
+
+
+@app.route("/admin/exams")
+@admin_required
+def admin_exams():
+    conn = get_db()
+    rows = conn.execute("""
+        SELECT e.*,
+               (SELECT COUNT(*) FROM questions q WHERE q.exam_id = e.id) AS qcount,
+               (SELECT COALESCE(SUM(marks), 0) FROM questions q WHERE q.exam_id = e.id) AS total_marks,
+               (SELECT COUNT(*) FROM exam_attempts a WHERE a.exam_id = e.id) AS attempts
+        FROM exams e ORDER BY e.start_time DESC
+    """).fetchall()
+    conn.close()
+
+    now = now_local()
+    exams = []
+    for r in rows:
+        d = dict(r)
+        if not r["published"]:
+            d["label"], d["pill"] = "Draft", "wait"
+        elif now < parse_dt(r["start_time"]):
+            d["label"], d["pill"] = "Scheduled", "warn"
+        elif now > parse_dt(r["end_time"]):
+            d["label"], d["pill"] = "Closed", "wait"
+        else:
+            d["label"], d["pill"] = "Live", "ok"
+        exams.append(d)
+    return render_template("admin_exams.html", exams=exams)
+
+
+@app.route("/admin/exams/new", methods=["GET", "POST"])
+@app.route("/admin/exams/<int:exam_id>/edit", methods=["GET", "POST"])
+@admin_required
+def admin_exam_form(exam_id=None):
+    conn = get_db()
+    exam_row = None
+    if exam_id:
+        exam_row = conn.execute("SELECT * FROM exams WHERE id = ?", (exam_id,)).fetchone()
+        if exam_row is None:
+            conn.close()
+            abort(404)
+
+    if exam_row:
+        form = {"title": exam_row["title"], "description": exam_row["description"] or "",
+                "duration": exam_row["duration_minutes"],
+                "start": exam_row["start_time"][:16], "end": exam_row["end_time"][:16]}
+    else:
+        form = {"title": "", "description": "", "duration": 180, "start": "", "end": ""}
+
+    if request.method == "POST":
+        values, error = read_exam_form()
+        if error:
+            flash(error, "error")
+            form = request.form.to_dict()
+        elif exam_row:
+            conn.execute(
+                "UPDATE exams SET title = ?, description = ?, duration_minutes = ?, start_time = ?, end_time = ? WHERE id = ?",
+                (values["title"], values["description"], values["duration"], values["start"], values["end"], exam_id))
+            conn.commit()
+            conn.close()
+            flash("Exam updated.", "success")
+            return redirect(url_for("admin_exams"))
+        else:
+            cur = conn.execute(
+                "INSERT INTO exams (title, description, duration_minutes, start_time, end_time, created_by) VALUES (?, ?, ?, ?, ?, ?)",
+                (values["title"], values["description"], values["duration"], values["start"], values["end"], session["user_id"]))
+            conn.commit()
+            new_id = cur.lastrowid
+            conn.close()
+            flash("Exam created. Now add the questions.", "success")
+            return redirect(url_for("admin_exam_questions", exam_id=new_id))
+
+    conn.close()
+    return render_template("admin_exam_form.html", exam=exam_row, form=form)
+
+
+@app.route("/admin/exams/<int:exam_id>/publish", methods=["POST"])
+@admin_required
+def admin_exam_publish(exam_id):
+    conn = get_db()
+    exam_row = conn.execute("SELECT published FROM exams WHERE id = ?", (exam_id,)).fetchone()
+    if exam_row is None:
+        conn.close()
+        abort(404)
+    qcount = conn.execute("SELECT COUNT(*) FROM questions WHERE exam_id = ?", (exam_id,)).fetchone()[0]
+    if not exam_row["published"] and qcount == 0:
+        flash("Add at least one question before publishing.", "error")
+    else:
+        conn.execute("UPDATE exams SET published = ? WHERE id = ?", (0 if exam_row["published"] else 1, exam_id))
+        conn.commit()
+        flash("Exam unpublished." if exam_row["published"] else "Exam published. Candidates can see it now.", "success")
+    conn.close()
+    return redirect(request.referrer or url_for("admin_exams"))
+
+
+@app.route("/admin/exams/<int:exam_id>/delete", methods=["POST"])
+@admin_required
+def admin_exam_delete(exam_id):
+    conn = get_db()
+    attempts = conn.execute("SELECT COUNT(*) FROM exam_attempts WHERE exam_id = ?", (exam_id,)).fetchone()[0]
+    if attempts:
+        flash("This exam already has attempts, so it cannot be deleted. Unpublish it instead.", "error")
+    else:
+        conn.execute("DELETE FROM questions WHERE exam_id = ?", (exam_id,))
+        conn.execute("DELETE FROM exams WHERE id = ?", (exam_id,))
+        conn.commit()
+        flash("Exam deleted.", "success")
+    conn.close()
+    return redirect(url_for("admin_exams"))
+
+
+@app.route("/admin/exams/<int:exam_id>/questions", methods=["GET", "POST"])
+@admin_required
+def admin_exam_questions(exam_id):
+    conn = get_db()
+    exam_row = conn.execute("SELECT * FROM exams WHERE id = ?", (exam_id,)).fetchone()
+    if exam_row is None:
+        conn.close()
+        abort(404)
+    locked = conn.execute("SELECT COUNT(*) FROM exam_attempts WHERE exam_id = ?", (exam_id,)).fetchone()[0] > 0
+
+    editing = {"id": None, "text": "", "option_a": "", "option_b": "", "option_c": "",
+               "option_d": "", "correct": "a", "marks": 1, "negative": 0}
+
+    if request.method == "POST":
+        if locked:
+            conn.close()
+            flash("Candidates have already attempted this exam, so its questions can no longer be changed.", "error")
+            return redirect(url_for("admin_exam_questions", exam_id=exam_id))
+
+        f = request.form
+        qid = f.get("qid", "")
+        editing = {"id": int(qid) if qid.isdigit() else None,
+                   "text": f.get("text", "").strip()[:2000],
+                   "option_a": f.get("option_a", "").strip()[:300],
+                   "option_b": f.get("option_b", "").strip()[:300],
+                   "option_c": f.get("option_c", "").strip()[:300],
+                   "option_d": f.get("option_d", "").strip()[:300],
+                   "correct": f.get("correct", ""),
+                   "marks": f.get("marks", "1"), "negative": f.get("negative", "0")}
+        try:
+            marks, negative = float(editing["marks"]), float(editing["negative"])
+        except ValueError:
+            marks = negative = -1
+        options = [editing["option_" + k] for k in "abcd"]
+
+        if (not editing["text"] or not all(options) or editing["correct"] not in list("abcd")
+                or marks <= 0 or negative < 0):
+            flash("Please enter the question, all four options, the correct answer and valid marks.", "error")
+        else:
+            values = (editing["text"], *options, editing["correct"], marks, negative)
+            if editing["id"]:
+                conn.execute(
+                    "UPDATE questions SET text = ?, option_a = ?, option_b = ?, option_c = ?, option_d = ?, "
+                    "correct = ?, marks = ?, negative = ? WHERE id = ? AND exam_id = ?",
+                    (*values, editing["id"], exam_id))
+            else:
+                position = conn.execute(
+                    "SELECT COALESCE(MAX(position), 0) + 1 FROM questions WHERE exam_id = ?", (exam_id,)).fetchone()[0]
+                conn.execute(
+                    "INSERT INTO questions (exam_id, position, text, option_a, option_b, option_c, option_d, "
+                    "correct, marks, negative) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (exam_id, position, *values))
+            conn.commit()
+            conn.close()
+            flash("Question saved.", "success")
+            return redirect(url_for("admin_exam_questions", exam_id=exam_id))
+    else:
+        edit_id = request.args.get("edit", type=int)
+        if edit_id:
+            row = conn.execute("SELECT * FROM questions WHERE id = ? AND exam_id = ?", (edit_id, exam_id)).fetchone()
+            if row:
+                editing = dict(row)
+
+    questions = conn.execute(
+        "SELECT * FROM questions WHERE exam_id = ? ORDER BY position, id", (exam_id,)).fetchall()
+    conn.close()
+    total = sum(q["marks"] for q in questions)
+    return render_template("admin_questions.html", exam=exam_row, questions=questions,
+                           editing=editing, locked=locked, total=total)
+
+
+@app.route("/admin/questions/<int:question_id>/delete", methods=["POST"])
+@admin_required
+def admin_question_delete(question_id):
+    conn = get_db()
+    q = conn.execute("SELECT exam_id FROM questions WHERE id = ?", (question_id,)).fetchone()
+    if q is None:
+        conn.close()
+        abort(404)
+    exam_id = q["exam_id"]
+    locked = conn.execute("SELECT COUNT(*) FROM exam_attempts WHERE exam_id = ?", (exam_id,)).fetchone()[0] > 0
+    if locked:
+        flash("Candidates have already attempted this exam, so its questions can no longer be changed.", "error")
+    else:
+        conn.execute("DELETE FROM questions WHERE id = ?", (question_id,))
+        conn.commit()
+        flash("Question deleted.", "success")
+    conn.close()
+    return redirect(url_for("admin_exam_questions", exam_id=exam_id))
 
 if __name__ == "__main__":
     app.run(debug=True)

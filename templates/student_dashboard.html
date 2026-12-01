@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% block title %}My dashboard | SecureExam AI{% endblock %}
+{% block content %}
+<h2 style="margin-bottom:4px">Welcome, {{ name }}</h2>
+<p class="sub">Select an exam to attend. An exam can be started only during its scheduled window.</p>
+
+<div class="stats">
+    <div class="stat"><b>{{ stats.open }}</b><span>Open now</span></div>
+    <div class="stat"><b>{{ stats.upcoming }}</b><span>Upcoming</span></div>
+    <div class="stat"><b>{{ stats.completed }}</b><span>Exams completed</span></div>
+    <div class="stat"><b>{% if stats.average is not none %}{{ stats.average }}%{% else %}-{% endif %}</b><span>Average score</span></div>
+</div>
+
+<div class="panel" style="margin-bottom:24px">
+    <h2>Available exams</h2>
+    {% if cards %}
+    <div class="exam-grid">
+        {% for c in cards %}
+        <div class="exam-card">
+            <div class="exam-card-top">
+                <h3>{{ c.title }}</h3>
+                <span class="pill {{ pills[c.status][1] }}">{{ pills[c.status][0] }}</span>
+            </div>
+            {% if c.description %}<p class="hint">{{ c.description }}</p>{% endif %}
+            <ul class="meta">
+                <li>Duration: <strong>{{ c.duration_minutes }} minutes</strong></li>
+                <li>Questions: <strong>{{ c.qcount }}</strong> &middot; Total marks: <strong>{{ "%g"|format(c.total_marks) }}</strong></li>
+                <li>Opens: {{ c.start_time|fmt_dt }}</li>
+                <li>Closes: {{ c.end_time|fmt_dt }}</li>
+            </ul>
+            {% if c.status == 'open' %}
+                <a class="btn btn-primary" href="{{ url_for('exam_select', exam_id=c.id) }}">Start exam</a>
+            {% elif c.status == 'inprogress' %}
+                <a class="btn btn-primary" href="{{ url_for('exam_select', exam_id=c.id) }}">Resume exam</a>
+            {% elif c.status == 'upcoming' %}
+                <span class="btn btn-disabled">Opens {{ c.start_time|fmt_dt }}</span>
+            {% elif c.status == 'completed' %}
+                <span class="btn btn-disabled">Completed</span>
+            {% else %}
+                <span class="btn btn-disabled">Closed</span>
+            {% endif %}
+        </div>
+        {% endfor %}
+    </div>
+    {% else %}
+        <p class="sub">No exams have been published yet. Please check again later.</p>
+    {% endif %}
+</div>
+
+<div class="panel">
+    <h2>My results</h2>
+    {% if results %}
+    <div class="table-wrap">
+    <table class="table">
+        <thead><tr><th>Exam</th><th>Date</th><th>Score</th><th>Percentage</th></tr></thead>
+        <tbody>
+        {% for r in results %}
+            <tr>
+                <td><strong>{{ r.title }}</strong></td>
+                <td>{{ r.started }}</td>
+                {% if r.hidden %}
+                    <td colspan="2"><span class="pill warn">Under administrator review</span></td>
+                {% else %}
+                    <td>{{ "%g"|format(r.score) }} / {{ "%g"|format(r.total_marks) }}</td>
+                    <td>{{ r.percent }}%</td>
+                {% endif %}
+            </tr>
+        {% endfor %}
+        </tbody>
+    </table>
+    </div>
+    {% else %}
+        <p class="sub">You have not completed any exam yet.</p>
+    {% endif %}
+</div>
+{% endblock %}

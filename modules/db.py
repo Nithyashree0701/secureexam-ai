@@ -27,6 +27,11 @@ def init_db():
         ("review_note", "TEXT"),
         ("reviewed_by", "INTEGER"),
         ("reviewed_at", "TIMESTAMP"),
+        ("exam_id", "INTEGER"),
+        ("deadline", "TEXT"),
+        ("submitted", "INTEGER NOT NULL DEFAULT 0"),
+        ("score", "REAL"),
+        ("total_marks", "REAL"),
     ]
     for name, ddl in new_cols:
         if name not in attempt_cols:

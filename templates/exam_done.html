@@ -10,5 +10,6 @@
     <p class="sub">Thank you, {{ name }}. Your responses have been recorded and your session will be reviewed by an administrator.</p>
     {% endif %}
     <a href="{{ url_for('logout') }}" class="btn btn-primary">Sign out</a>
+    <a href="{{ url_for('student_dashboard') }}" class="btn btn-ghost">Go to my dashboard</a>
 </div>
 {% endblock %}

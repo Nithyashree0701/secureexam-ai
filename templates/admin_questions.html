@@ -1,0 +1,90 @@
+{% extends "base.html" %}
+{% block title %}Questions | SecureExam AI{% endblock %}
+{% block content %}
+<p><a href="{{ url_for('admin_exams') }}">&larr; Back to exams</a></p>
+
+<div class="panel" style="margin-bottom:24px">
+    <div class="admin-bar">
+        <div>
+            <h2>{{ exam.title }}</h2>
+            <span class="hint">{{ questions|length }} questions &middot; {{ "%g"|format(total) }} marks &middot; {{ exam.duration_minutes }} min &middot; {{ exam.start_time|fmt_dt }} to {{ exam.end_time|fmt_dt }}</span>
+        </div>
+        <form method="post" action="{{ url_for('admin_exam_publish', exam_id=exam.id) }}">
+            <button type="submit" class="btn {{ 'btn-ghost' if exam.published else 'btn-primary' }} btn-sm">{{ 'Unpublish' if exam.published else 'Publish exam' }}</button>
+        </form>
+    </div>
+    {% if locked %}
+    <div class="alert error" style="margin:0">Candidates have already attempted this exam, so its questions can no longer be changed.</div>
+    {% elif not exam.published %}
+    <div class="alert success" style="margin:0">This exam is a draft. Candidates cannot see it until you publish it.</div>
+    {% endif %}
+</div>
+
+{% if not locked %}
+<div class="panel" style="margin-bottom:24px">
+    <h3>{{ 'Edit question' if editing.id else 'Add a question' }}</h3>
+    <form method="post">
+        <input type="hidden" name="qid" value="{{ editing.id or '' }}">
+        <div class="field">
+            <label for="text">Question</label>
+            <textarea id="text" name="text" rows="4" maxlength="2000" required>{{ editing.text }}</textarea>
+        </div>
+        <div class="form-row">
+            {% for k in ['a', 'b', 'c', 'd'] %}
+            <div class="field">
+                <label for="option_{{ k }}">Option {{ k|upper }}</label>
+                <input type="text" id="option_{{ k }}" name="option_{{ k }}" maxlength="300" value="{{ editing['option_' ~ k] }}" required>
+            </div>
+            {% endfor %}
+        </div>
+        <div class="form-row">
+            <div class="field">
+                <label for="correct">Correct answer</label>
+                <select id="correct" name="correct">
+                    {% for k in ['a', 'b', 'c', 'd'] %}
+                    <option value="{{ k }}" {% if editing.correct == k %}selected{% endif %}>Option {{ k|upper }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="field">
+                <label for="marks">Marks</label>
+                <input type="number" id="marks" name="marks" step="0.01" min="0.01" value="{{ editing.marks }}" required>
+            </div>
+        </div>
+        <div class="field">
+            <label for="negative">Negative marks for a wrong answer</label>
+            <input type="number" id="negative" name="negative" step="0.01" min="0" value="{{ editing.negative }}" required>
+            <p class="hint">Use 0 for no negative marking. GATE style: 0.33 for a 1-mark question, 0.67 for a 2-mark question.</p>
+        </div>
+        <button type="submit" class="btn btn-primary" style="border:0;cursor:pointer">{{ 'Update question' if editing.id else 'Add question' }}</button>
+        {% if editing.id %}<a class="btn btn-ghost" href="{{ url_for('admin_exam_questions', exam_id=exam.id) }}">Cancel</a>{% endif %}
+    </form>
+</div>
+{% endif %}
+
+<div class="panel">
+    <h3>Questions</h3>
+    {% for q in questions %}
+    <div class="qrow">
+        <div class="qrow-head">
+            <strong>Q{{ loop.index }}</strong>
+            <span class="hint">+{{ "%g"|format(q.marks) }}{% if q.negative %} / -{{ "%g"|format(q.negative) }}{% endif %}</span>
+        </div>
+        <div class="qrow-text">{{ q.text }}</div>
+        <ul class="qrow-opts">
+            {% for k in ['a', 'b', 'c', 'd'] %}
+            <li class="{{ 'right' if q.correct == k else '' }}">{{ k|upper }}. {{ q['option_' ~ k] }}{% if q.correct == k %} &#10003;{% endif %}</li>
+            {% endfor %}
+        </ul>
+        {% if not locked %}
+        <a href="{{ url_for('admin_exam_questions', exam_id=exam.id, edit=q.id) }}">Edit</a> &middot;
+        <form class="inline" method="post" action="{{ url_for('admin_question_delete', question_id=q.id) }}" onsubmit="return confirm('Delete this question?')">
+            <button class="linkbtn danger" type="submit">Delete</button>
+        </form>
+        {% endif %}
+    </div>
+    {% else %}
+        <p class="sub">No questions yet. Use the form above to add the first one.</p>
+    {% endfor %}
+</div>
+{% endblock %}
