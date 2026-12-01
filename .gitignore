@@ -5,3 +5,5 @@ evidence/
 uploads/
 .env
 *.pt
+models/
+*.onnx
