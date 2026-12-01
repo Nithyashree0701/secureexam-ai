@@ -4,7 +4,11 @@
 {% block content %}
 <div class="panel" style="text-align:center">
     <h2>Exam submitted</h2>
+    {% if suspended %}
+    <p class="sub">Your exam was ended because of repeated integrity warnings. Your responses and session record have been sent to an administrator, who will review them and make the final decision.</p>
+    {% else %}
     <p class="sub">Thank you, {{ name }}. Your responses have been recorded and your session will be reviewed by an administrator.</p>
+    {% endif %}
     <a href="{{ url_for('logout') }}" class="btn btn-primary">Sign out</a>
 </div>
 {% endblock %}

@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Report - Attempt #{{ attempt.id }}</title>
+    <style>
+        body { font-family: Arial, sans-serif; color: #0f172a; max-width: 800px; margin: 32px auto; padding: 0 24px; line-height: 1.5; }
+        h1 { font-size: 24px; margin-bottom: 4px; }
+        h2 { font-size: 17px; margin-top: 28px; border-bottom: 1px solid #e2e8f0; padding-bottom: 6px; }
+        table { width: 100%; border-collapse: collapse; font-size: 14px; }
+        th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid #e2e8f0; }
+        .muted { color: #64748b; font-size: 13px; }
+        .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+        .grid div { border: 1px solid #e2e8f0; padding: 8px; font-size: 12px; break-inside: avoid; }
+        .grid img { width: 100%; display: block; margin-bottom: 6px; }
+        button { padding: 10px 18px; font-size: 14px; cursor: pointer; }
+        @media print { button { display: none; } }
+    </style>
+</head>
+<body>
+    <button onclick="window.print()">Print or save as PDF</button>
+    <h1>SecureExam AI: Proctoring Report</h1>
+    <p class="muted">Attempt #{{ attempt.id }}</p>
+
+    <h2>Candidate</h2>
+    <p>{{ attempt.full_name }} ({{ attempt.email }})<br>
+       Started: {{ attempt.started }}{% if attempt.ended %} · Ended: {{ attempt.ended }}{% endif %}</p>
+
+    <h2>Risk summary</h2>
+    <p><strong>Score {{ summary.score }}, {{ summary.level }} risk.</strong>
+       {% if attempt.suspended %}The exam was suspended automatically.{% endif %}</p>
+    {% if summary.breakdown %}
+    <table>
+        <tr><th>Type</th><th>Count</th><th>Severity</th><th>Points</th></tr>
+        {% for b in summary.breakdown %}
+        <tr><td>{{ b.type|type_label }}</td><td>{{ b.count }}</td><td>{{ b.severity }}</td><td>{{ b.points }}</td></tr>
+        {% endfor %}
+    </table>
+    <p class="muted">Each type counts at most {{ cap }} times toward the score. The score is advisory.</p>
+    {% endif %}
+
+    <h2>Administrator decision</h2>
+    <p><strong>{{ attempt.review_status|status_label }}</strong></p>
+    <p>{{ attempt.review_note or 'No note recorded.' }}</p>
+
+    <h2>Violation log</h2>
+    <table>
+        <tr><th>Time</th><th>Type</th><th>Severity</th></tr>
+        {% for v in violations %}
+        <tr><td>{{ v.at }}</td><td>{{ v.type|type_label }}</td><td>{{ v.severity }}</td></tr>
+        {% endfor %}
+    </table>
+
+    {% if violations %}
+    <h2>Evidence snapshots</h2>
+    <div class="grid">
+        {% for v in violations if v.evidence_path %}
+        <div><img src="{{ url_for('admin_evidence', filename=v.evidence_path) }}" alt=""> {{ v.type|type_label }}<br>{{ v.at }}</div>
+        {% endfor %}
+    </div>
+    {% endif %}
+</body>
+</html>

@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% block title %}Admin dashboard | SecureExam AI{% endblock %}
+{% block content %}
+<div class="stats">
+    <div class="stat"><b>{{ stats.total }}</b><span>Exam attempts</span></div>
+    <div class="stat"><b>{{ stats.high }}</b><span>High risk</span></div>
+    <div class="stat"><b>{{ stats.pending }}</b><span>Awaiting review</span></div>
+    <div class="stat"><b>{{ stats.suspended }}</b><span>Auto-suspended</span></div>
+</div>
+
+<div class="panel">
+    <div class="admin-bar">
+        <h2>Exam attempts</h2>
+        <div class="filters">
+            <a class="btn btn-ghost btn-sm" href="{{ url_for('admin_dashboard') }}">All</a>
+            <a class="btn btn-ghost btn-sm" href="{{ url_for('admin_dashboard', level='High') }}">High</a>
+            <a class="btn btn-ghost btn-sm" href="{{ url_for('admin_dashboard', level='Medium') }}">Medium</a>
+            <a class="btn btn-ghost btn-sm" href="{{ url_for('admin_dashboard', level='Low') }}">Low</a>
+            <a class="btn btn-ghost btn-sm" href="{{ url_for('admin_dashboard', level=level, sort='risk') }}">Sort by risk</a>
+            <a class="btn btn-primary btn-sm" href="{{ url_for('admin_export') }}">Export CSV</a>
+        </div>
+    </div>
+
+    {% if rows %}
+    <div class="table-wrap">
+    <table class="table">
+        <thead>
+            <tr><th>ID</th><th>Candidate</th><th>Started</th><th>Duration</th><th>Violations</th><th>Risk</th><th>Status</th><th></th></tr>
+        </thead>
+        <tbody>
+        {% for r in rows %}
+            <tr>
+                <td>#{{ r.id }}</td>
+                <td><strong>{{ r.full_name }}</strong><br><span class="hint">{{ r.email }}</span></td>
+                <td>{{ r.started }}</td>
+                <td>{% if r.minutes is none %}In progress{% else %}{{ r.minutes }} min{% endif %}</td>
+                <td>{{ r.violations }}</td>
+                <td>
+                    <strong>{{ r.score }}</strong>
+                    <span class="pill {{ {'Low': 'ok', 'Medium': 'warn', 'High': 'bad'}[r.level] }}">{{ r.level }}</span>
+                </td>
+                <td>{{ r.review_status|status_label }}{% if r.suspended %}<br><span class="hint">Auto-suspended</span>{% endif %}</td>
+                <td><a href="{{ url_for('admin_attempt', attempt_id=r.id) }}"><strong>Review</strong></a></td>
+            </tr>
+        {% endfor %}
+        </tbody>
+    </table>
+    </div>
+    {% else %}
+        <p class="sub">No exam attempts match this view.</p>
+    {% endif %}
+</div>
+{% endblock %}

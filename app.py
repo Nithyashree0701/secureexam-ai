@@ -1,6 +1,11 @@
 import sqlite3
 from functools import wraps
 import re
+import csv
+import io
+
+from flask import abort, Response, send_from_directory
+from modules import risk
 import time
 from pathlib import Path
 import random
@@ -53,6 +58,16 @@ def login_required(view):
     def wrapped(*args, **kwargs):
         if "user_id" not in session:
             return redirect(url_for("login"))
+        return view(*args, **kwargs)
+    return wrapped
+
+def admin_required(view):
+    @wraps(view)
+    def wrapped(*args, **kwargs):
+        if "user_id" not in session:
+            return redirect(url_for("login"))
+        if session.get("role") != "admin":
+            abort(403)
         return view(*args, **kwargs)
     return wrapped
 
@@ -155,6 +170,9 @@ def login():
         if user and check_password_hash(user["password_hash"], password):
             session["user_id"] = user["id"]
             session["name"] = user["full_name"]
+            session["role"] = user["role"]
+            if user["role"] == "admin":
+                return redirect(url_for("admin_dashboard"))
             return redirect(url_for("exam"))
 
         flash("Invalid email or password.", "error")
@@ -217,8 +235,14 @@ def exam_session():
 @login_required
 def exam_finish():
     attempt_id = session.pop("attempt_id", None)
+    suspended = False
     if attempt_id:
         conn = get_db()
+        row = conn.execute(
+            "SELECT suspended FROM exam_attempts WHERE id = ? AND user_id = ?",
+            (attempt_id, session["user_id"]),
+        ).fetchone()
+        suspended = bool(row and row["suspended"])
         conn.execute(
             "UPDATE exam_attempts SET ended_at = CURRENT_TIMESTAMP WHERE id = ? AND user_id = ?",
             (attempt_id, session["user_id"]),
@@ -226,8 +250,7 @@ def exam_finish():
         conn.commit()
         conn.close()
     session.pop("consented", None)
-    return render_template("exam_done.html", name=session["name"])
-
+    return render_template("exam_done.html", name=session["name"], suspended=suspended)
 
 @app.route("/logout")
 def logout():
@@ -345,10 +368,18 @@ def api_violation():
         "INSERT INTO violations (attempt_id, user_id, type, severity, evidence_path) VALUES (?, ?, ?, ?, ?)",
         (attempt_id, session["user_id"], vtype, VIOLATIONS[vtype], evidence_path),
     )
+    rows = conn.execute(
+        "SELECT type, severity FROM violations WHERE attempt_id = ?", (attempt_id,)
+    ).fetchall()
+    summary = risk.calculate([(r["type"], r["severity"]) for r in rows])
+    suspend = risk.SUSPEND_AT is not None and summary["score"] >= risk.SUSPEND_AT
+    if suspend:
+        conn.execute("UPDATE exam_attempts SET suspended = 1 WHERE id = ?", (attempt_id,))
     conn.commit()
-    total = conn.execute("SELECT COUNT(*) FROM violations WHERE attempt_id = ?", (attempt_id,)).fetchone()[0]
     conn.close()
-    return jsonify(ok=True, total=total)
+
+    # The candidate is not told the score, only the count and whether the exam is suspended.
+    return jsonify(ok=True, total=len(rows), suspend=suspend)
 
 @app.route("/api/detect", methods=["POST"])
 @login_required
@@ -399,6 +430,148 @@ def api_deepfake():
         return jsonify(ok=True, checked=False)
     # score is included for testing only; remove it from the final version
     return jsonify(ok=True, checked=True, suspicious=value >= deepfake.THRESHOLD, score=value)
+
+STATUS_LABELS = {
+    "pending": "Pending review",
+    "cleared": "Cleared",
+    "confirmed": "Misconduct confirmed",
+    "followup": "Needs follow-up",
+}
+
+
+@app.template_filter("status_label")
+def status_label(value):
+    return STATUS_LABELS.get(value, value)
+
+
+@app.template_filter("type_label")
+def type_label(value):
+    return value.replace("_", " ").title()
+
+
+def build_attempt_rows():
+    conn = get_db()
+    attempts = conn.execute("""
+        SELECT a.id, a.suspended, a.review_status,
+               datetime(a.started_at, 'localtime') AS started,
+               CAST((julianday(a.ended_at) - julianday(a.started_at)) * 1440 AS INTEGER) AS minutes,
+               u.full_name, u.email
+        FROM exam_attempts a JOIN users u ON u.id = a.user_id
+        ORDER BY a.id DESC
+    """).fetchall()
+    violations = conn.execute("SELECT attempt_id, type, severity FROM violations").fetchall()
+    conn.close()
+
+    grouped = {}
+    for v in violations:
+        grouped.setdefault(v["attempt_id"], []).append((v["type"], v["severity"]))
+
+    rows = []
+    for a in attempts:
+        items = grouped.get(a["id"], [])
+        summary = risk.calculate(items)
+        rows.append({**dict(a), "violations": len(items), "score": summary["score"], "level": summary["level"]})
+    return rows
+
+
+def load_attempt(attempt_id):
+    conn = get_db()
+    attempt = conn.execute("""
+        SELECT a.*, datetime(a.started_at, 'localtime') AS started,
+               datetime(a.ended_at, 'localtime') AS ended, u.full_name, u.email
+        FROM exam_attempts a JOIN users u ON u.id = a.user_id WHERE a.id = ?
+    """, (attempt_id,)).fetchone()
+    if attempt is None:
+        conn.close()
+        abort(404)
+    violations = conn.execute("""
+        SELECT id, type, severity, evidence_path, datetime(created_at, 'localtime') AS at
+        FROM violations WHERE attempt_id = ? ORDER BY id
+    """, (attempt_id,)).fetchall()
+    conn.close()
+    summary = risk.calculate([(v["type"], v["severity"]) for v in violations])
+    return attempt, violations, summary
+
+
+@app.route("/admin")
+@admin_required
+def admin_dashboard():
+    rows = build_attempt_rows()
+    stats = {
+        "total": len(rows),
+        "high": sum(1 for r in rows if r["level"] == "High"),
+        "pending": sum(1 for r in rows if r["review_status"] == "pending"),
+        "suspended": sum(1 for r in rows if r["suspended"]),
+    }
+    level = request.args.get("level", "")
+    if level in ("Low", "Medium", "High"):
+        rows = [r for r in rows if r["level"] == level]
+    if request.args.get("sort") == "risk":
+        rows.sort(key=lambda r: -r["score"])
+    return render_template("admin_dashboard.html", rows=rows, stats=stats, level=level)
+
+
+@app.route("/admin/attempt/<int:attempt_id>")
+@admin_required
+def admin_attempt(attempt_id):
+    attempt, violations, summary = load_attempt(attempt_id)
+    return render_template("admin_attempt.html", attempt=attempt, violations=violations,
+                           summary=summary, statuses=STATUS_LABELS, cap=risk.CAP_PER_TYPE)
+
+
+@app.route("/admin/attempt/<int:attempt_id>/report")
+@admin_required
+def admin_report(attempt_id):
+    attempt, violations, summary = load_attempt(attempt_id)
+    return render_template("admin_report.html", attempt=attempt, violations=violations,
+                           summary=summary, cap=risk.CAP_PER_TYPE)
+
+
+@app.route("/admin/attempt/<int:attempt_id>/review", methods=["POST"])
+@admin_required
+def admin_review(attempt_id):
+    decision = request.form.get("decision", "")
+    if decision not in STATUS_LABELS:
+        abort(400)
+    note = request.form.get("note", "").strip()[:1000]
+    conn = get_db()
+    conn.execute(
+        "UPDATE exam_attempts SET review_status = ?, review_note = ?, reviewed_by = ?, "
+        "reviewed_at = CURRENT_TIMESTAMP WHERE id = ?",
+        (decision, note, session["user_id"], attempt_id),
+    )
+    conn.commit()
+    conn.close()
+    flash("Review saved.", "success")
+    return redirect(url_for("admin_attempt", attempt_id=attempt_id))
+
+
+@app.route("/admin/evidence/<path:filename>")
+@admin_required
+def admin_evidence(filename):
+    return send_from_directory(EVIDENCE_DIR, filename)   # blocks paths outside evidence/
+
+
+def csv_safe(value):
+    """Stop spreadsheet apps from running text that starts with = + - @ as a formula."""
+    text = "" if value is None else str(value)
+    return "'" + text if text[:1] in ("=", "+", "-", "@") else text
+
+
+@app.route("/admin/export.csv")
+@admin_required
+def admin_export():
+    out = io.StringIO()
+    writer = csv.writer(out)
+    writer.writerow(["Attempt", "Candidate", "Email", "Started", "Minutes", "Violations",
+                     "Risk score", "Risk level", "Suspended", "Review status"])
+    for r in build_attempt_rows():
+        writer.writerow([r["id"], csv_safe(r["full_name"]), csv_safe(r["email"]), r["started"],
+                         r["minutes"] if r["minutes"] is not None else "", r["violations"],
+                         r["score"], r["level"], "Yes" if r["suspended"] else "No",
+                         STATUS_LABELS.get(r["review_status"], r["review_status"])])
+    return Response(out.getvalue(), mimetype="text/csv",
+                    headers={"Content-Disposition": "attachment; filename=secureexam_report.csv"})
 
 if __name__ == "__main__":
     app.run(debug=True)

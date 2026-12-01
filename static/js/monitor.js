@@ -61,7 +61,9 @@ async function report(type) {
             violationCount = result.total;
             var counter = document.getElementById("violation-count");
             if (counter) counter.textContent = violationCount;
+            if (result.suspend && typeof suspendExam === "function") suspendExam();
         }
+
     } catch (e) { /* keep monitoring even if one report fails */ }
 }
 

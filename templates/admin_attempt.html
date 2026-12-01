@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% block title %}Attempt #{{ attempt.id }} | SecureExam AI{% endblock %}
+{% block content %}
+<p><a href="{{ url_for('admin_dashboard') }}">&larr; Back to dashboard</a></p>
+
+<div class="panel" style="margin-bottom:24px">
+    <div class="admin-bar">
+        <div>
+            <h2>{{ attempt.full_name }}</h2>
+            <span class="hint">{{ attempt.email }} · Attempt #{{ attempt.id }} · Started {{ attempt.started }}{% if attempt.ended %} · Ended {{ attempt.ended }}{% endif %}</span>
+        </div>
+        <a class="btn btn-ghost btn-sm" target="_blank" href="{{ url_for('admin_report', attempt_id=attempt.id) }}">Printable report</a>
+    </div>
+
+    {% if attempt.suspended %}
+    <div class="alert error">This exam was suspended automatically because the risk score reached the limit. A human decision is still required.</div>
+    {% endif %}
+
+    <div class="check-grid">
+        <div>
+            <div class="score-big">{{ summary.score }}</div>
+            <p class="hint">Risk score ·
+                <span class="pill {{ {'Low': 'ok', 'Medium': 'warn', 'High': 'bad'}[summary.level] }}">{{ summary.level }}</span>
+            </p>
+            {% if summary.breakdown %}
+            <table class="table">
+                <thead><tr><th>Type</th><th>Count</th><th>Severity</th><th>Points</th></tr></thead>
+                <tbody>
+                {% for b in summary.breakdown %}
+                    <tr><td>{{ b.type|type_label }}</td><td>{{ b.count }}</td><td>{{ b.severity }}</td><td>{{ b.points }}</td></tr>
+                {% endfor %}
+                </tbody>
+            </table>
+            <p class="hint">Each type counts at most {{ cap }} times toward the score.</p>
+            {% else %}
+                <p class="sub">No violations were recorded.</p>
+            {% endif %}
+        </div>
+
+        <form method="post" action="{{ url_for('admin_review', attempt_id=attempt.id) }}" class="review-form">
+            <h3>Administrator review</h3>
+            <p class="hint">The score is a guide. The final decision is yours.</p>
+            <label for="decision">Decision</label>
+            <select id="decision" name="decision">
+                {% for key, label in statuses.items() %}
+                <option value="{{ key }}" {% if attempt.review_status == key %}selected{% endif %}>{{ label }}</option>
+                {% endfor %}
+            </select>
+            <label for="note">Reviewer note</label>
+            <textarea id="note" name="note" rows="5" maxlength="1000">{{ attempt.review_note or '' }}</textarea>
+            <button type="submit" class="btn btn-primary">Save review</button>
+        </form>
+    </div>
+</div>
+
+<div class="panel">
+    <h2>Violation timeline</h2>
+    <p class="sub">Open a snapshot to view it at full size.</p>
+    {% if violations %}
+    <div class="evidence-grid">
+        {% for v in violations %}
+        <div class="ev">
+            {% if v.evidence_path %}
+            <a href="{{ url_for('admin_evidence', filename=v.evidence_path) }}" target="_blank">
+                <img loading="lazy" src="{{ url_for('admin_evidence', filename=v.evidence_path) }}" alt="Evidence for {{ v.type|type_label }}">
+            </a>
+            {% endif %}
+            <div><strong>{{ v.type|type_label }}</strong><br>{{ v.at }} · severity {{ v.severity }}</div>
+        </div>
+        {% endfor %}
+    </div>
+    {% else %}
+        <p class="sub">Nothing to show.</p>
+    {% endif %}
+</div>
+{% endblock %}

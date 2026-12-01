@@ -33,6 +33,14 @@ function stopCamera() {
     if (stream) stream.getTracks().forEach(function (t) { t.stop(); });
 }
 
+function suspendExam() {
+    if (examForm.dataset.ending) return;
+    examForm.dataset.ending = "1";
+    stopCamera();
+    if (document.fullscreenElement) document.exitFullscreen().catch(function () {});
+    examForm.submit();
+}
+
 document.getElementById("begin-btn").addEventListener("click", async function () {
     try {
         stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });

@@ -15,8 +15,22 @@ def get_db():
 def init_db():
     conn = get_db()
     conn.executescript(SCHEMA_PATH.read_text())
-    columns = [row["name"] for row in conn.execute("PRAGMA table_info(users)")]
-    if "face_embedding" not in columns:
+
+    user_cols = [r["name"] for r in conn.execute("PRAGMA table_info(users)")]
+    if "face_embedding" not in user_cols:
         conn.execute("ALTER TABLE users ADD COLUMN face_embedding BLOB")
+
+    attempt_cols = [r["name"] for r in conn.execute("PRAGMA table_info(exam_attempts)")]
+    new_cols = [
+        ("suspended", "INTEGER NOT NULL DEFAULT 0"),
+        ("review_status", "TEXT NOT NULL DEFAULT 'pending'"),
+        ("review_note", "TEXT"),
+        ("reviewed_by", "INTEGER"),
+        ("reviewed_at", "TIMESTAMP"),
+    ]
+    for name, ddl in new_cols:
+        if name not in attempt_cols:
+            conn.execute(f"ALTER TABLE exam_attempts ADD COLUMN {name} {ddl}")
+
     conn.commit()
     conn.close()
