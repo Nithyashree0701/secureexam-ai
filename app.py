@@ -4,6 +4,7 @@ import re
 import time
 from pathlib import Path
 from modules import face_auth, objects
+from modules import face_auth, objects, audio
 
 import cv2
 import numpy as np
@@ -37,6 +38,9 @@ VIOLATIONS = {
     "BOOK_DETECTED": 2,
     "SECOND_SCREEN": 2,
     "EXTRA_PERSON": 3,
+    "LOUD_NOISE": 1,
+    "SPEECH_DETECTED": 2,
+    "MULTIPLE_VOICES": 3,
 }
 
 init_db()
@@ -334,6 +338,22 @@ def api_detect():
         return jsonify(ok=False, message="The image could not be read."), 400
 
     return jsonify(ok=True, detections=objects.detect(image))
+
+@app.route("/api/audio/analyze", methods=["POST"])
+@login_required
+def api_audio_analyze():
+    if not session.get("attempt_id"):
+        return jsonify(ok=False, message="No active exam."), 400
+
+    wav = request.get_data()
+    if len(wav) < 44 or len(wav) > 1_000_000:
+        return jsonify(ok=False, message="Invalid audio."), 400
+
+    try:
+        result = audio.analyze(wav)
+    except Exception:
+        return jsonify(ok=False, message="Audio could not be analysed."), 400
+    return jsonify(ok=True, **result)
 
 if __name__ == "__main__":
     app.run(debug=True)

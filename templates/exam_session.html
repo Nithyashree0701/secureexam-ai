@@ -57,6 +57,7 @@
         <div class="video-box"><video id="cam" autoplay muted playsinline></video></div>
         <div class="rec">Recording in progress</div>
         <div class="check-item"><span>Monitor</span><span class="pill wait" id="monitor-status">Not started</span></div>
+        <div class="check-item"><span>Audio</span><span class="pill wait" id="audio-status">Not started</span></div>
         <div class="check-item"><span>Warnings recorded</span><strong id="violation-count">0</strong></div>
         <p class="hint" style="margin-top:10px">Keep your face visible and look at the screen. Warnings are reviewed by an administrator.</p>
     </aside>
@@ -67,5 +68,6 @@
 <script src="{{ url_for('static', filename='js/monitor.js') }}"></script>
 <script src="{{ url_for('static', filename='js/browser.js') }}"></script>
 <script src="{{ url_for('static', filename='js/objects.js') }}"></script>
+<script src="{{ url_for('static', filename='js/audio.js') }}"></script>
 <script src="{{ url_for('static', filename='js/exam.js') }}"></script>
 {% endblock %}
