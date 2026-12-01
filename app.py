@@ -3,6 +3,7 @@ from functools import wraps
 import re
 import time
 from pathlib import Path
+from modules import face_auth, objects
 
 import cv2
 import numpy as np
@@ -32,6 +33,10 @@ VIOLATIONS = {
     "COPY_PASTE": 1,
     "RIGHT_CLICK": 1,
     "DEVTOOLS_SHORTCUT": 1,
+    "PHONE_DETECTED": 3,
+    "BOOK_DETECTED": 2,
+    "SECOND_SCREEN": 2,
+    "EXTRA_PERSON": 3,
 }
 
 init_db()
@@ -316,6 +321,19 @@ def api_violation():
     total = conn.execute("SELECT COUNT(*) FROM violations WHERE attempt_id = ?", (attempt_id,)).fetchone()[0]
     conn.close()
     return jsonify(ok=True, total=total)
+
+@app.route("/api/detect", methods=["POST"])
+@login_required
+def api_detect():
+    if not session.get("attempt_id"):
+        return jsonify(ok=False, message="No active exam."), 400
+
+    data = request.get_json(silent=True) or {}
+    image = face_auth.decode_image(data.get("image", ""))
+    if image is None:
+        return jsonify(ok=False, message="The image could not be read."), 400
+
+    return jsonify(ok=True, detections=objects.detect(image))
 
 if __name__ == "__main__":
     app.run(debug=True)

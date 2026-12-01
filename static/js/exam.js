@@ -25,6 +25,7 @@ function startTimer() {
 }
 
 function stopCamera() {
+    stopObjectMonitoring();
     stopBrowserMonitoring();
     stopMonitoring();
     if (stream) stream.getTracks().forEach(function (t) { t.stop(); });
@@ -47,6 +48,7 @@ document.getElementById("begin-btn").addEventListener("click", async function ()
     startTimer();
     startMonitoring(document.getElementById("cam"));
     startBrowserMonitoring();
+    startObjectMonitoring(document.getElementById("cam"));
 });
 
 examForm.addEventListener("submit", stopCamera);
