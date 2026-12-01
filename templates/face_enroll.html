@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}Face enrollment | SecureExam AI{% endblock %}
+{% block main_class %}page{% endblock %}
+{% block content %}
+<div class="panel">
+    <h2>Register your face</h2>
+    <p class="sub">Welcome, {{ name }}. This one-time step lets us confirm your identity before each examination. Only a numerical face template is stored, not your photograph.</p>
+
+    <div class="video-box">
+        <video id="enroll-video" autoplay muted playsinline></video>
+        <div class="placeholder" id="enroll-placeholder">Click "Start camera" to begin.</div>
+    </div>
+
+    <ul class="hint" style="margin:14px 0 6px;padding-left:18px">
+        <li>Sit in a well-lit place, facing the camera.</li>
+        <li>Remove sunglasses and hats. Make sure you are the only person in view.</li>
+    </ul>
+
+    <div class="match-msg" id="enroll-msg" style="min-height:22px;font-size:14px"></div>
+
+    <button type="button" class="btn btn-ghost" id="enroll-start">Start camera</button>
+    <button type="button" class="btn btn-primary" id="enroll-capture" disabled>Capture and register</button>
+</div>
+<script src="{{ url_for('static', filename='js/face.js') }}"></script>
+<script src="{{ url_for('static', filename='js/enroll.js') }}"></script>
+{% endblock %}

@@ -1,6 +1,7 @@
-var cam = { ok: false }, mic = { ok: false };
+var cam = { ok: false }, mic = { ok: false }, face = { ok: false };
 var video = document.getElementById("preview");
 var testBtn = document.getElementById("test-btn");
+var verifyBtn = document.getElementById("verify-btn");
 var consent = document.getElementById("consent");
 var continueBtn = document.getElementById("continue-btn");
 
@@ -11,10 +12,9 @@ function setPill(id, ok, text) {
 }
 
 function updateContinue() {
-    continueBtn.disabled = !(cam.ok && mic.ok && consent.checked);
+    continueBtn.disabled = !(cam.ok && mic.ok && face.ok && consent.checked);
 }
 
-// Full-screen support
 var fsOk = !!document.documentElement.requestFullscreen;
 setPill("fs-status", fsOk, fsOk ? "Supported" : "Not supported");
 
@@ -28,8 +28,8 @@ testBtn.addEventListener("click", async function () {
         mic.ok = stream.getAudioTracks().length > 0;
         setPill("cam-status", cam.ok, cam.ok ? "Working" : "Not found");
         setPill("mic-status", mic.ok, mic.ok ? "Working" : "Not found");
+        verifyBtn.disabled = !cam.ok;
 
-        // Microphone level meter
         var ctx = new (window.AudioContext || window.webkitAudioContext)();
         var analyser = ctx.createAnalyser();
         analyser.fftSize = 256;
@@ -51,6 +51,22 @@ testBtn.addEventListener("click", async function () {
         document.getElementById("cam-placeholder").textContent =
             "Access was denied. Allow camera and microphone in your browser's address bar, then try again.";
     }
+    updateContinue();
+});
+
+verifyBtn.addEventListener("click", async function () {
+    var msg = document.getElementById("face-msg");
+    verifyBtn.disabled = true;
+    msg.textContent = "Verifying...";
+    msg.className = "match-msg";
+
+    var result = await postJSON("/api/face/verify", { image: captureFrame(video) });
+
+    face.ok = result.ok;
+    setPill("face-status", result.ok, result.ok ? "Verified" : "Not verified");
+    msg.textContent = result.message + (result.score !== undefined ? " (score " + result.score + ")" : "");
+    msg.className = "match-msg " + (result.ok ? "ok" : "bad");
+    verifyBtn.disabled = result.ok;
     updateContinue();
 });
 

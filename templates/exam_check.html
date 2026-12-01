@@ -21,6 +21,10 @@
             <div class="check-item"><span>Microphone</span><span class="pill wait" id="mic-status">Not tested</span></div>
             <div class="check-item"><span>Full-screen support</span><span class="pill wait" id="fs-status">Checking</span></div>
 
+            <div class="check-item"><span>Face verification</span><span class="pill wait" id="face-status">Not verified</span></div>
+            <button type="button" class="btn btn-ghost" id="verify-btn" style="width:100%;margin-top:14px" disabled>Verify my face</button>
+            <div class="match-msg" id="face-msg" style="margin-bottom:10px;font-size:13px"></div>
+
             <form method="post" action="{{ url_for('exam_start') }}">
                 <div class="consent-box">
                     <strong>Proctoring notice</strong>
@@ -36,5 +40,6 @@
         </div>
     </div>
 </div>
+<script src="{{ url_for('static', filename='js/face.js') }}"></script>
 <script src="{{ url_for('static', filename='js/check.js') }}"></script>
 {% endblock %}

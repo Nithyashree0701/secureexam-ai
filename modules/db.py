@@ -15,5 +15,8 @@ def get_db():
 def init_db():
     conn = get_db()
     conn.executescript(SCHEMA_PATH.read_text())
+    columns = [row["name"] for row in conn.execute("PRAGMA table_info(users)")]
+    if "face_embedding" not in columns:
+        conn.execute("ALTER TABLE users ADD COLUMN face_embedding BLOB")
     conn.commit()
     conn.close()

@@ -1,14 +1,17 @@
 import sqlite3
 from functools import wraps
 import re
+import numpy as np
+from flask import Flask, render_template, request, redirect, url_for, session, flash, jsonify
+from modules import face_auth
 
-from flask import Flask, render_template, request, redirect, url_for, session, flash
 from werkzeug.security import generate_password_hash, check_password_hash
 
 from modules.db import get_db, init_db
 
 app = Flask(__name__)
 app.secret_key = "change-this-later"
+app.config["MAX_CONTENT_LENGTH"] = 3 * 1024 * 1024  # reject uploads over 3 MB
 
 init_db()
 
@@ -130,14 +133,28 @@ def login():
 @app.route("/exam")
 @login_required
 def exam():
-    """Step 1: consent and system check."""
+    """Step 1: face verification, consent and system check."""
+    conn = get_db()
+    row = conn.execute("SELECT face_embedding FROM users WHERE id = ?", (session["user_id"],)).fetchone()
+    conn.close()
+
+    if row is None:
+        session.clear()
+        return redirect(url_for("login"))
+    if row["face_embedding"] is None:
+        return redirect(url_for("face_enroll_page"))
+
     session.pop("consented", None)
+    session.pop("face_verified", None)
     return render_template("exam_check.html", name=session["name"])
 
 
 @app.route("/exam/start", methods=["POST"])
 @login_required
 def exam_start():
+    if not session.get("face_verified"):
+        flash("Please verify your face before starting the exam.", "error")
+        return redirect(url_for("exam"))
     if request.form.get("consent") != "on":
         flash("You must accept the proctoring terms to continue.", "error")
         return redirect(url_for("exam"))
@@ -149,7 +166,7 @@ def exam_start():
 @login_required
 def exam_session():
     """Step 2: the exam itself."""
-    if not session.get("consented"):
+    if not session.get("consented") or not session.get("face_verified"):
         return redirect(url_for("exam"))
     return render_template("exam_session.html", name=session["name"])
 
@@ -165,6 +182,70 @@ def exam_finish():
 def logout():
     session.clear()
     return redirect(url_for("home"))
+
+@app.route("/face/enroll")
+@login_required
+def face_enroll_page():
+    conn = get_db()
+    row = conn.execute("SELECT face_embedding FROM users WHERE id = ?", (session["user_id"],)).fetchone()
+    conn.close()
+    if row and row["face_embedding"] is not None:
+        return redirect(url_for("exam"))
+    return render_template("face_enroll.html", name=session["name"])
+
+
+@app.route("/api/face/enroll", methods=["POST"])
+@login_required
+def api_face_enroll():
+    conn = get_db()
+    row = conn.execute("SELECT face_embedding FROM users WHERE id = ?", (session["user_id"],)).fetchone()
+    if row is None or row["face_embedding"] is not None:
+        conn.close()
+        return jsonify(ok=False, message="Face is already enrolled."), 403
+
+    data = request.get_json(silent=True) or {}
+    image = face_auth.decode_image(data.get("image", ""))
+    if image is None:
+        conn.close()
+        return jsonify(ok=False, message="The image could not be read."), 400
+
+    embedding, error = face_auth.get_embedding(image)
+    if error:
+        conn.close()
+        return jsonify(ok=False, message=error)
+
+    conn.execute("UPDATE users SET face_embedding = ? WHERE id = ?",
+                 (face_auth.to_bytes(embedding), session["user_id"]))
+    conn.commit()
+    conn.close()
+    return jsonify(ok=True, message="Face enrolled successfully.")
+
+
+@app.route("/api/face/verify", methods=["POST"])
+@login_required
+def api_face_verify():
+    conn = get_db()
+    row = conn.execute("SELECT face_embedding FROM users WHERE id = ?", (session["user_id"],)).fetchone()
+    conn.close()
+    if row is None or row["face_embedding"] is None:
+        return jsonify(ok=False, message="No enrolled face found."), 400
+
+    data = request.get_json(silent=True) or {}
+    image = face_auth.decode_image(data.get("image", ""))
+    if image is None:
+        return jsonify(ok=False, message="The image could not be read."), 400
+
+    embedding, error = face_auth.get_embedding(image)
+    if error:
+        return jsonify(ok=False, message=error)
+
+    score = face_auth.similarity(embedding, face_auth.from_bytes(row["face_embedding"]))
+    matched = score >= face_auth.MATCH_THRESHOLD
+    session["face_verified"] = matched
+
+    if matched:
+        return jsonify(ok=True, message="Identity verified.", score=round(score, 2))
+    return jsonify(ok=False, message="Face does not match the registered candidate.", score=round(score, 2))
 
 
 if __name__ == "__main__":
