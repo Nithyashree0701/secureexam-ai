@@ -214,3 +214,4 @@ button.btn { border: 0; cursor: pointer; font-family: inherit; }
     .check-grid, .exam-layout { grid-template-columns: 1fr; }
     .side-cam { position: static; }
 }
+.warning-banner { position: fixed; top: 16px; left: 50%; transform: translateX(-50%); z-index: 60; background: #fef2f2; color: #991b1b; border: 1px solid #fecaca; padding: 14px 24px; border-radius: 12px; font-weight: 600; font-size: 15px; box-shadow: 0 12px 30px rgba(15,23,42,.18); max-width: 90vw; text-align: center; }

@@ -1,6 +1,10 @@
 import sqlite3
 from functools import wraps
 import re
+import time
+from pathlib import Path
+
+import cv2
 import numpy as np
 from flask import Flask, render_template, request, redirect, url_for, session, flash, jsonify
 from modules import face_auth
@@ -12,6 +16,17 @@ from modules.db import get_db, init_db
 app = Flask(__name__)
 app.secret_key = "change-this-later"
 app.config["MAX_CONTENT_LENGTH"] = 3 * 1024 * 1024  # reject uploads over 3 MB
+BASE_DIR = Path(__file__).resolve().parent
+EVIDENCE_DIR = BASE_DIR / "evidence"
+
+# violation type -> severity points (used later for risk scoring)
+VIOLATIONS = {
+    "NO_FACE": 2,
+    "MULTIPLE_FACES": 3,
+    "LOOKING_AWAY": 1,
+    "LOOKING_DOWN": 1,
+    "GAZE_OFF_SCREEN": 1,
+}
 
 init_db()
 
@@ -146,6 +161,7 @@ def exam():
 
     session.pop("consented", None)
     session.pop("face_verified", None)
+    session.pop("attempt_id", None)
     return render_template("exam_check.html", name=session["name"])
 
 
@@ -168,12 +184,29 @@ def exam_session():
     """Step 2: the exam itself."""
     if not session.get("consented") or not session.get("face_verified"):
         return redirect(url_for("exam"))
+
+    if "attempt_id" not in session:
+        conn = get_db()
+        cur = conn.execute("INSERT INTO exam_attempts (user_id) VALUES (?)", (session["user_id"],))
+        conn.commit()
+        session["attempt_id"] = cur.lastrowid
+        conn.close()
+
     return render_template("exam_session.html", name=session["name"])
 
 
 @app.route("/exam/finish", methods=["POST"])
 @login_required
 def exam_finish():
+    attempt_id = session.pop("attempt_id", None)
+    if attempt_id:
+        conn = get_db()
+        conn.execute(
+            "UPDATE exam_attempts SET ended_at = CURRENT_TIMESTAMP WHERE id = ? AND user_id = ?",
+            (attempt_id, session["user_id"]),
+        )
+        conn.commit()
+        conn.close()
     session.pop("consented", None)
     return render_template("exam_done.html", name=session["name"])
 
@@ -247,6 +280,36 @@ def api_face_verify():
         return jsonify(ok=True, message="Identity verified.", score=round(score, 2))
     return jsonify(ok=False, message="Face does not match the registered candidate.", score=round(score, 2))
 
+@app.route("/api/violation", methods=["POST"])
+@login_required
+def api_violation():
+    attempt_id = session.get("attempt_id")
+    if not attempt_id:
+        return jsonify(ok=False, message="No active exam."), 400
+
+    data = request.get_json(silent=True) or {}
+    vtype = data.get("type", "")
+    if vtype not in VIOLATIONS:
+        return jsonify(ok=False, message="Unknown violation type."), 400
+
+    evidence_path = None
+    image = face_auth.decode_image(data.get("image", ""))
+    if image is not None:
+        folder = EVIDENCE_DIR / f"attempt_{attempt_id}"
+        folder.mkdir(parents=True, exist_ok=True)
+        filename = f"{int(time.time() * 1000)}_{vtype}.jpg"
+        cv2.imwrite(str(folder / filename), image)
+        evidence_path = f"attempt_{attempt_id}/{filename}"
+
+    conn = get_db()
+    conn.execute(
+        "INSERT INTO violations (attempt_id, user_id, type, severity, evidence_path) VALUES (?, ?, ?, ?, ?)",
+        (attempt_id, session["user_id"], vtype, VIOLATIONS[vtype], evidence_path),
+    )
+    conn.commit()
+    total = conn.execute("SELECT COUNT(*) FROM violations WHERE attempt_id = ?", (attempt_id,)).fetchone()[0]
+    conn.close()
+    return jsonify(ok=True, total=total)
 
 if __name__ == "__main__":
     app.run(debug=True)
