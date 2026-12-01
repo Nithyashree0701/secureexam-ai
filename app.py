@@ -26,6 +26,12 @@ VIOLATIONS = {
     "LOOKING_AWAY": 1,
     "LOOKING_DOWN": 1,
     "GAZE_OFF_SCREEN": 1,
+    "TAB_SWITCH": 2,
+    "WINDOW_BLUR": 1,
+    "FULLSCREEN_EXIT": 2,
+    "COPY_PASTE": 1,
+    "RIGHT_CLICK": 1,
+    "DEVTOOLS_SHORTCUT": 1,
 }
 
 init_db()

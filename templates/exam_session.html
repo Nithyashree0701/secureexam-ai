@@ -11,6 +11,13 @@
         <button type="button" class="btn btn-primary btn-lg" id="begin-btn">Begin exam</button>
     </div>
 </div>
+<div class="overlay hidden" id="fullscreen-overlay">
+    <div class="overlay-card">
+        <h2>Full screen required</h2>
+        <p>You have left full-screen mode. This has been recorded. Please return to full screen to continue your exam.</p>
+        <button type="button" class="btn btn-primary btn-lg" id="fullscreen-return">Return to full screen</button>
+    </div>
+</div>
 
 <div class="exam-top">
     <div>
@@ -58,5 +65,6 @@
 <script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh@0.4.1633559619/face_mesh.js" crossorigin="anonymous"></script>
 <script src="{{ url_for('static', filename='js/face.js') }}"></script>
 <script src="{{ url_for('static', filename='js/monitor.js') }}"></script>
+<script src="{{ url_for('static', filename='js/browser.js') }}"></script>
 <script src="{{ url_for('static', filename='js/exam.js') }}"></script>
 {% endblock %}
