@@ -787,6 +787,14 @@ def api_deepfake():
     # score is included for testing only; remove it from the final version
     return jsonify(ok=True, checked=True, suspicious=value >= deepfake.THRESHOLD, score=value)
 
+def combined(attempt, summary):
+    """Final score and suggested decision, or None if the attempt has no exam marks."""
+    if attempt["score"] is None or not attempt["total_marks"]:
+        return None
+    percent = round(100 * attempt["score"] / attempt["total_marks"], 1)
+    result = risk.final_score(percent, summary["score"])
+    result["suggested"] = risk.suggest(result["final"], summary["level"])
+    return result
 
 # ---------------------------------------------------------------- admin: attempts and review
 def build_attempt_rows():
@@ -813,17 +821,22 @@ def build_attempt_rows():
     for a in attempts:
         items = grouped.get(a["id"], [])
         summary = risk.calculate(items)
-        # "score" stays the exam marks; the proctoring risk number is "risk"
-        rows.append({**dict(a), "violations": len(items), "risk": summary["score"], "level": summary["level"]})
+        f = combined(a, summary)
+        rows.append({**dict(a), "violations": len(items), "risk": summary["score"], "level": summary["level"],
+                     "final": f["final"] if f else None,
+                     "suggested": f["suggested"] if f else None})
     return rows
-
 
 def load_attempt(attempt_id):
     conn = get_db()
     attempt = conn.execute("""
         SELECT a.*, datetime(a.started_at, 'localtime') AS started,
-               datetime(a.ended_at, 'localtime') AS ended, u.full_name, u.email
-        FROM exam_attempts a JOIN users u ON u.id = a.user_id WHERE a.id = ?
+               datetime(a.ended_at, 'localtime') AS ended,
+               u.full_name, u.email, e.title AS exam_title
+        FROM exam_attempts a
+        JOIN users u ON u.id = a.user_id
+        LEFT JOIN exams e ON e.id = a.exam_id
+        WHERE a.id = ?
     """, (attempt_id,)).fetchone()
     if attempt is None:
         conn.close()
@@ -835,6 +848,40 @@ def load_attempt(attempt_id):
     conn.close()
     summary = risk.calculate([(v["type"], v["severity"]) for v in violations])
     return attempt, violations, summary
+
+
+def answer_review(attempt):
+    """Every question with the candidate's answer and the correct one (for administrators)."""
+    counts = {"correct": 0, "wrong": 0, "skipped": 0}
+    if attempt["exam_id"] is None:
+        return [], counts
+
+    conn = get_db()
+    rows = conn.execute("""
+        SELECT q.text, q.option_a, q.option_b, q.option_c, q.option_d,
+               q.correct, q.marks, q.negative, a.selected
+        FROM questions q
+        LEFT JOIN answers a ON a.question_id = q.id AND a.attempt_id = ?
+        WHERE q.exam_id = ? ORDER BY q.position, q.id
+    """, (attempt["id"], attempt["exam_id"])).fetchall()
+    conn.close()
+
+    items = []
+    for q in rows:
+        if not q["selected"]:
+            status, awarded = "skipped", 0
+        elif q["selected"] == q["correct"]:
+            status, awarded = "correct", q["marks"]
+        else:
+            status, awarded = "wrong", (-q["negative"] if q["negative"] else 0)
+        counts[status] += 1
+        items.append({
+            "text": q["text"], "status": status, "awarded": awarded,
+            "correct": q["correct"], "selected": q["selected"],
+            "options": [("a", q["option_a"]), ("b", q["option_b"]),
+                        ("c", q["option_c"]), ("d", q["option_d"])],
+        })
+    return items, counts
 
 
 @app.route("/admin")
@@ -850,8 +897,11 @@ def admin_dashboard():
     level = request.args.get("level", "")
     if level in ("Low", "Medium", "High"):
         rows = [r for r in rows if r["level"] == level]
-    if request.args.get("sort") == "risk":
+    sort = request.args.get("sort")
+    if sort == "risk":
         rows.sort(key=lambda r: -r["risk"])
+    elif sort == "final":
+        rows.sort(key=lambda r: (r["final"] is None, r["final"] if r["final"] is not None else 0))
     return render_template("admin_dashboard.html", rows=rows, stats=stats, level=level)
 
 
@@ -859,16 +909,22 @@ def admin_dashboard():
 @admin_required
 def admin_attempt(attempt_id):
     attempt, violations, summary = load_attempt(attempt_id)
+    items, counts = answer_review(attempt)
     return render_template("admin_attempt.html", attempt=attempt, violations=violations,
-                           summary=summary, statuses=STATUS_LABELS, cap=risk.CAP_PER_TYPE)
+                           summary=summary, statuses=STATUS_LABELS, cap=risk.CAP_PER_TYPE,
+                           items=items, counts=counts, final=combined(attempt, summary),
+                           per_point=risk.PENALTY_PER_POINT, max_penalty=risk.MAX_PENALTY)
 
 
 @app.route("/admin/attempt/<int:attempt_id>/report")
 @admin_required
 def admin_report(attempt_id):
     attempt, violations, summary = load_attempt(attempt_id)
+    items, counts = answer_review(attempt)
     return render_template("admin_report.html", attempt=attempt, violations=violations,
-                           summary=summary, cap=risk.CAP_PER_TYPE)
+                           summary=summary, cap=risk.CAP_PER_TYPE,
+                           items=items, counts=counts, final=combined(attempt, summary),
+                           per_point=risk.PENALTY_PER_POINT, max_penalty=risk.MAX_PENALTY)
 
 
 @app.route("/admin/attempt/<int:attempt_id>/review", methods=["POST"])
@@ -878,15 +934,19 @@ def admin_review(attempt_id):
     if decision not in STATUS_LABELS:
         abort(400)
     note = request.form.get("note", "").strip()[:1000]
+
+    attempt, violations, summary = load_attempt(attempt_id)
+    f = combined(attempt, summary)
+
     conn = get_db()
     conn.execute(
         "UPDATE exam_attempts SET review_status = ?, review_note = ?, reviewed_by = ?, "
-        "reviewed_at = CURRENT_TIMESTAMP WHERE id = ?",
-        (decision, note, session["user_id"], attempt_id),
+        "reviewed_at = CURRENT_TIMESTAMP, final_score = ? WHERE id = ?",
+        (decision, note, session["user_id"], f["final"] if f else None, attempt_id),
     )
     conn.commit()
     conn.close()
-    flash("Review saved.", "success")
+    flash("Decision saved.", "success")
     return redirect(url_for("admin_attempt", attempt_id=attempt_id))
 
 
@@ -908,14 +968,17 @@ def admin_export():
     out = io.StringIO()
     writer = csv.writer(out)
     writer.writerow(["Attempt", "Candidate", "Email", "Exam", "Marks", "Total marks", "Started",
-                     "Minutes", "Violations", "Risk score", "Risk level", "Suspended", "Review status"])
+                     "Minutes", "Violations", "Risk points", "Risk level", "Final score",
+                     "Suspended", "Review status"])
     for r in build_attempt_rows():
         writer.writerow([
             r["id"], csv_safe(r["full_name"]), csv_safe(r["email"]), csv_safe(r["exam_title"]),
             r["score"] if r["score"] is not None else "",
             r["total_marks"] if r["total_marks"] is not None else "",
             r["started"], r["minutes"] if r["minutes"] is not None else "",
-            r["violations"], r["risk"], r["level"], "Yes" if r["suspended"] else "No",
+            r["violations"], r["risk"], r["level"],
+            r["final"] if r["final"] is not None else "",
+            "Yes" if r["suspended"] else "No",
             STATUS_LABELS.get(r["review_status"], r["review_status"]),
         ])
     return Response(out.getvalue(), mimetype="text/csv",

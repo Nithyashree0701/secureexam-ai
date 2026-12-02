@@ -17,6 +17,7 @@
             <a class="btn btn-ghost btn-sm" href="{{ url_for('admin_dashboard', level='Medium') }}">Medium</a>
             <a class="btn btn-ghost btn-sm" href="{{ url_for('admin_dashboard', level='Low') }}">Low</a>
             <a class="btn btn-ghost btn-sm" href="{{ url_for('admin_dashboard', level=level, sort='risk') }}">Sort by risk</a>
+            <a class="btn btn-ghost btn-sm" href="{{ url_for('admin_dashboard', level=level, sort='final') }}">Lowest final score</a>
             <a class="btn btn-primary btn-sm" href="{{ url_for('admin_export') }}">Export CSV</a>
         </div>
     </div>
@@ -33,7 +34,9 @@
                 <th>Started</th>
                 <th>Duration</th>
                 <th>Violations</th>
+                
                 <th>Risk</th>
+                <th>Final score</th>
                 <th>Status</th>
                 <th></th>
             </tr>
@@ -56,6 +59,7 @@
                     <strong>{{ r.risk }}</strong>
                     <span class="pill {{ {'Low': 'ok', 'Medium': 'warn', 'High': 'bad'}[r.level] }}">{{ r.level }}</span>
                 </td>
+                <td>{% if r.final is not none %}<strong>{{ r.final }}</strong>{% else %}-{% endif %}</td>
                 <td>{{ r.review_status|status_label }}{% if r.suspended %}<br><span class="hint">Auto-suspended</span>{% endif %}</td>
                 <td><a href="{{ url_for('admin_attempt', attempt_id=r.id) }}"><strong>Review</strong></a></td>
             </tr>

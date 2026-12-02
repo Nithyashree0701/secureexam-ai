@@ -7,7 +7,7 @@
     <div class="admin-bar">
         <div>
             <h2>{{ attempt.full_name }}</h2>
-            <span class="hint">{{ attempt.email }} · Attempt #{{ attempt.id }} · Started {{ attempt.started }}{% if attempt.ended %} · Ended {{ attempt.ended }}{% endif %}</span>
+            <span class="hint">{{ attempt.email }} &middot; Attempt #{{ attempt.id }}{% if attempt.exam_title %} &middot; {{ attempt.exam_title }}{% endif %} &middot; Started {{ attempt.started }}{% if attempt.ended %} &middot; Ended {{ attempt.ended }}{% endif %}</span>
         </div>
         <a class="btn btn-ghost btn-sm" target="_blank" href="{{ url_for('admin_report', attempt_id=attempt.id) }}">Printable report</a>
     </div>
@@ -16,12 +16,42 @@
     <div class="alert error">This exam was suspended automatically because the risk score reached the limit. A human decision is still required.</div>
     {% endif %}
 
+    <div class="stats" style="margin-bottom:16px">
+        <div class="stat">
+            <b>{% if attempt.score is not none %}{{ "%g"|format(attempt.score) }} / {{ "%g"|format(attempt.total_marks) }}{% else %}-{% endif %}</b>
+            <span>Exam score{% if final %} ({{ final.percent }}%){% endif %}</span>
+        </div>
+        <div class="stat">
+            <b>{{ summary.score }}</b>
+            <span>Risk points &middot;
+                <span class="pill {{ {'Low': 'ok', 'Medium': 'warn', 'High': 'bad'}[summary.level] }}">{{ summary.level }}</span>
+            </span>
+        </div>
+        <div class="stat">
+            <b>{% if final %}{{ final.final }}{% else %}-{% endif %}</b>
+            <span>Final score (out of 100)</span>
+        </div>
+        <div class="stat">
+            <b style="font-size:18px">{% if final %}{{ statuses[final.suggested] }}{% else %}-{% endif %}</b>
+            <span>Suggested decision</span>
+        </div>
+    </div>
+
+    {% if final %}
+    <p class="hint" style="margin:0">
+        Final score = exam {{ final.percent }}% &minus; integrity penalty {{ final.penalty }}
+        (risk {{ summary.score }} &times; {{ per_point }}, maximum {{ max_penalty }}) = <strong>{{ final.final }}</strong>.
+        A high-risk attempt is never suggested as cleared.
+    </p>
+    {% else %}
+    <p class="hint" style="margin:0">This attempt has no exam marks, so no final score can be calculated.</p>
+    {% endif %}
+</div>
+
+<div class="panel" style="margin-bottom:24px">
     <div class="check-grid">
         <div>
-            <div class="score-big">{{ summary.score }}</div>
-            <p class="hint">Risk score ·
-                <span class="pill {{ {'Low': 'ok', 'Medium': 'warn', 'High': 'bad'}[summary.level] }}">{{ summary.level }}</span>
-            </p>
+            <h3>Violation breakdown</h3>
             {% if summary.breakdown %}
             <table class="table">
                 <thead><tr><th>Type</th><th>Count</th><th>Severity</th><th>Points</th></tr></thead>
@@ -31,29 +61,34 @@
                 {% endfor %}
                 </tbody>
             </table>
-            <p class="hint">Each type counts at most {{ cap }} times toward the score.</p>
+            <p class="hint">Each type counts at most {{ cap }} times toward the risk score.</p>
             {% else %}
                 <p class="sub">No violations were recorded.</p>
             {% endif %}
         </div>
 
         <form method="post" action="{{ url_for('admin_review', attempt_id=attempt.id) }}" class="review-form">
-            <h3>Administrator review</h3>
-            <p class="hint">The score is a guide. The final decision is yours.</p>
+            <h3>Final decision</h3>
+            <p class="hint">The dropdown starts on the suggestion from the final score. Review the evidence and the answers, then confirm or change it.</p>
             <label for="decision">Decision</label>
             <select id="decision" name="decision">
                 {% for key, label in statuses.items() %}
-                <option value="{{ key }}" {% if attempt.review_status == key %}selected{% endif %}>{{ label }}</option>
+                <option value="{{ key }}" {% if (attempt.review_status != 'pending' and attempt.review_status == key) or (attempt.review_status == 'pending' and final and final.suggested == key) %}selected{% endif %}>{{ label }}</option>
                 {% endfor %}
             </select>
+            <ul class="hint" style="padding-left:18px;margin:10px 0 0">
+                <li><strong>Cleared:</strong> the candidate sees the score and answers.</li>
+                <li><strong>Misconduct confirmed:</strong> the score and answers stay hidden.</li>
+                <li><strong>Needs follow-up:</strong> the result is shown until you decide.</li>
+            </ul>
             <label for="note">Reviewer note</label>
-            <textarea id="note" name="note" rows="5" maxlength="1000">{{ attempt.review_note or '' }}</textarea>
-            <button type="submit" class="btn btn-primary">Save review</button>
+            <textarea id="note" name="note" rows="5" maxlength="1000" placeholder="Reason for your decision">{{ attempt.review_note or '' }}</textarea>
+            <button type="submit" class="btn btn-primary">Save decision</button>
         </form>
     </div>
 </div>
 
-<div class="panel">
+<div class="panel" style="margin-bottom:24px">
     <h2>Violation timeline</h2>
     <p class="sub">Open a snapshot to view it at full size.</p>
     {% if violations %}
@@ -65,7 +100,7 @@
                 <img loading="lazy" src="{{ url_for('admin_evidence', filename=v.evidence_path) }}" alt="Evidence for {{ v.type|type_label }}">
             </a>
             {% endif %}
-            <div><strong>{{ v.type|type_label }}</strong><br>{{ v.at }} · severity {{ v.severity }}</div>
+            <div><strong>{{ v.type|type_label }}</strong><br>{{ v.at }} &middot; severity {{ v.severity }}</div>
         </div>
         {% endfor %}
     </div>
@@ -73,4 +108,38 @@
         <p class="sub">Nothing to show.</p>
     {% endif %}
 </div>
+
+{% if items %}
+<div class="panel">
+    <h2>Candidate's answers</h2>
+    <p class="hint" style="margin-bottom:6px">{{ counts.correct }} correct &middot; {{ counts.wrong }} wrong &middot; {{ counts.skipped }} not answered</p>
+    <div class="rv-map">
+        {% for it in items %}
+        <a class="rv-chip {{ it.status }}" href="#q{{ loop.index }}">{{ loop.index }}</a>
+        {% endfor %}
+    </div>
+    <p class="hint" style="margin:10px 0 18px">Green = correct, red = wrong, white = not answered.</p>
+
+    {% for it in items %}
+    <div class="rv-q {{ it.status }}" id="q{{ loop.index }}" style="padding:14px 18px;border:1px solid var(--line);border-radius:12px">
+        <div class="rv-head">
+            <strong>Question {{ loop.index }}</strong>
+            <span class="pill {{ {'correct': 'ok', 'wrong': 'bad', 'skipped': 'wait'}[it.status] }}">
+                {{ {'correct': 'Correct', 'wrong': 'Wrong', 'skipped': 'Not answered'}[it.status] }}
+            </span>
+            <span class="hint">{% if it.awarded > 0 %}+{% endif %}{{ "%g"|format(it.awarded) }} marks</span>
+        </div>
+        <div class="q-text" style="font-size:15px;min-height:0">{{ it.text }}</div>
+        {% for key, label in it.options %}
+        <div class="ropt {% if key == it.correct %}right{% elif key == it.selected %}wrong{% endif %}">
+            <span class="key">{{ key|upper }}</span><span>{{ label }}</span>
+            {% if key == it.correct and key == it.selected %}<em>Candidate's answer (correct)</em>
+            {% elif key == it.correct %}<em>Correct answer</em>
+            {% elif key == it.selected %}<em>Candidate's answer</em>{% endif %}
+        </div>
+        {% endfor %}
+    </div>
+    {% endfor %}
+</div>
+{% endif %}
 {% endblock %}

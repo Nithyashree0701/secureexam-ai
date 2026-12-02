@@ -10,9 +10,15 @@
         table { width: 100%; border-collapse: collapse; font-size: 14px; }
         th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid #e2e8f0; }
         .muted { color: #64748b; font-size: 13px; }
+        .summary { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin: 12px 0; }
+        .summary div { border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px; }
+        .summary b { display: block; font-size: 20px; }
+        .summary span { font-size: 12px; color: #64748b; }
         .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
         .grid div { border: 1px solid #e2e8f0; padding: 8px; font-size: 12px; break-inside: avoid; }
         .grid img { width: 100%; display: block; margin-bottom: 6px; }
+        .right { color: #166534; font-weight: bold; }
+        .wrong { color: #991b1b; font-weight: bold; }
         button { padding: 10px 18px; font-size: 14px; cursor: pointer; }
         @media print { button { display: none; } }
     </style>
@@ -20,15 +26,44 @@
 <body>
     <button onclick="window.print()">Print or save as PDF</button>
     <h1>SecureExam AI: Proctoring Report</h1>
-    <p class="muted">Attempt #{{ attempt.id }}</p>
+    <p class="muted">Attempt #{{ attempt.id }}{% if attempt.exam_title %} &middot; {{ attempt.exam_title }}{% endif %}</p>
 
     <h2>Candidate</h2>
     <p>{{ attempt.full_name }} ({{ attempt.email }})<br>
-       Started: {{ attempt.started }}{% if attempt.ended %} · Ended: {{ attempt.ended }}{% endif %}</p>
+       Started: {{ attempt.started }}{% if attempt.ended %} &middot; Ended: {{ attempt.ended }}{% endif %}</p>
 
-    <h2>Risk summary</h2>
-    <p><strong>Score {{ summary.score }}, {{ summary.level }} risk.</strong>
+    <h2>Result summary</h2>
+    <div class="summary">
+        <div>
+            <b>{% if attempt.score is not none %}{{ "%g"|format(attempt.score) }} / {{ "%g"|format(attempt.total_marks) }}{% else %}-{% endif %}</b>
+            <span>Exam score{% if final %} ({{ final.percent }}%){% endif %}</span>
+        </div>
+        <div>
+            <b>{{ summary.score }}</b>
+            <span>Risk points ({{ summary.level }})</span>
+        </div>
+        <div>
+            <b>{% if final %}{{ final.final }}{% elif attempt.final_score is not none %}{{ attempt.final_score }}{% else %}-{% endif %}</b>
+            <span>Final score (out of 100)</span>
+        </div>
+        <div>
+            <b style="font-size:15px">{{ attempt.review_status|status_label }}</b>
+            <span>Decision</span>
+        </div>
+    </div>
+    {% if final %}
+    <p class="muted">Final score = exam {{ final.percent }}% &minus; integrity penalty {{ final.penalty }}
+       (risk {{ summary.score }} &times; {{ per_point }}, maximum {{ max_penalty }}).
        {% if attempt.suspended %}The exam was suspended automatically.{% endif %}</p>
+    {% elif attempt.suspended %}
+    <p class="muted">The exam was suspended automatically.</p>
+    {% endif %}
+
+    <h2>Administrator decision</h2>
+    <p><strong>{{ attempt.review_status|status_label }}</strong></p>
+    <p>{{ attempt.review_note or 'No note recorded.' }}</p>
+
+    <h2>Risk breakdown</h2>
     {% if summary.breakdown %}
     <table>
         <tr><th>Type</th><th>Count</th><th>Severity</th><th>Points</th></tr>
@@ -36,20 +71,41 @@
         <tr><td>{{ b.type|type_label }}</td><td>{{ b.count }}</td><td>{{ b.severity }}</td><td>{{ b.points }}</td></tr>
         {% endfor %}
     </table>
-    <p class="muted">Each type counts at most {{ cap }} times toward the score. The score is advisory.</p>
+    <p class="muted">Each type counts at most {{ cap }} times toward the risk score. All scores are advisory.</p>
+    {% else %}
+    <p>No violations were recorded.</p>
     {% endif %}
 
-    <h2>Administrator decision</h2>
-    <p><strong>{{ attempt.review_status|status_label }}</strong></p>
-    <p>{{ attempt.review_note or 'No note recorded.' }}</p>
-
     <h2>Violation log</h2>
+    {% if violations %}
     <table>
         <tr><th>Time</th><th>Type</th><th>Severity</th></tr>
         {% for v in violations %}
         <tr><td>{{ v.at }}</td><td>{{ v.type|type_label }}</td><td>{{ v.severity }}</td></tr>
         {% endfor %}
     </table>
+    {% else %}
+    <p>Nothing to show.</p>
+    {% endif %}
+
+    {% if items %}
+    <h2>Answers</h2>
+    <p class="muted">{{ counts.correct }} correct &middot; {{ counts.wrong }} wrong &middot; {{ counts.skipped }} not answered</p>
+    <table>
+        <tr><th>#</th><th>Result</th><th>Candidate's answer</th><th>Correct answer</th><th>Marks</th></tr>
+        {% for it in items %}
+        <tr>
+            <td>{{ loop.index }}</td>
+            <td class="{{ 'right' if it.status == 'correct' else 'wrong' if it.status == 'wrong' else '' }}">
+                {{ {'correct': 'Correct', 'wrong': 'Wrong', 'skipped': 'Not answered'}[it.status] }}
+            </td>
+            <td>{{ it.selected|upper if it.selected else '-' }}</td>
+            <td>{{ it.correct|upper }}</td>
+            <td>{% if it.awarded > 0 %}+{% endif %}{{ "%g"|format(it.awarded) }}</td>
+        </tr>
+        {% endfor %}
+    </table>
+    {% endif %}
 
     {% if violations %}
     <h2>Evidence snapshots</h2>

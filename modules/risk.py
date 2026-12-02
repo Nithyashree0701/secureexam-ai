@@ -27,3 +27,30 @@ def calculate(items):
 
     breakdown.sort(key=lambda b: -b["points"])
     return {"score": total, "level": level(total), "breakdown": breakdown}
+
+# ---- Final score: exam marks combined with the integrity penalty ----
+PENALTY_PER_POINT = 0.5   # each risk point removes this many percentage points
+MAX_PENALTY = 50          # the penalty never exceeds this
+CLEAR_AT = 50             # final score at or above this: suggest "cleared"
+FOLLOWUP_AT = 30          # at or above this: suggest "follow-up", below: "confirmed"
+
+
+def final_score(percent, risk_points):
+    penalty = min(risk_points * PENALTY_PER_POINT, MAX_PENALTY)
+    return {
+        "percent": percent,
+        "penalty": round(penalty, 1),
+        "final": round(max(0, percent - penalty), 1),
+    }
+
+
+def suggest(final, risk_level):
+    if final >= CLEAR_AT:
+        suggestion = "cleared"
+    elif final >= FOLLOWUP_AT:
+        suggestion = "followup"
+    else:
+        suggestion = "confirmed"
+    if risk_level == "High" and suggestion == "cleared":
+        suggestion = "followup"
+    return suggestion

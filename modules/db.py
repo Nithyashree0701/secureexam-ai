@@ -32,6 +32,7 @@ def init_db():
         ("submitted", "INTEGER NOT NULL DEFAULT 0"),
         ("score", "REAL"),
         ("total_marks", "REAL"),
+        ("final_score", "REAL"),
     ]
     for name, ddl in new_cols:
         if name not in attempt_cols:
