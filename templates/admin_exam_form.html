@@ -30,6 +30,13 @@
                 <input type="datetime-local" id="end" name="end" value="{{ form.end }}" required>
             </div>
         </div>
+                <div class="field">
+            <label style="display:flex;gap:10px;align-items:flex-start">
+                <input type="checkbox" name="show_answers" style="width:auto;margin-top:4px" {% if form.show_answers %}checked{% endif %}>
+                Show correct answers to candidates immediately after they submit
+            </label>
+            <p class="hint">If unticked, answers appear only after the closing time, so early finishers cannot share them with candidates still taking the exam.</p>
+        </div>
         <button type="submit" class="submit">{{ 'Save changes' if exam else 'Create exam and add questions' }}</button>
     </form>
 </div>

@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block title %}Answer review | SecureExam AI{% endblock %}
+{% block main_class %}page-narrow{% endblock %}
+{% block content %}
+<p><a href="{{ url_for('student_dashboard') }}">&larr; Back to my dashboard</a></p>
+
+<div class="panel" style="margin-bottom:24px">
+    <h2>{{ attempt.title }}</h2>
+    <p class="sub">Your score: <strong>{{ "%g"|format(attempt.score) }} / {{ "%g"|format(attempt.total_marks) }}</strong> ({{ percent }}%)</p>
+
+    <div class="stats" style="grid-template-columns:repeat(3,1fr);margin-bottom:0">
+        <div class="stat"><b style="color:#16a34a">{{ counts.correct }}</b><span>Correct</span></div>
+        <div class="stat"><b style="color:#dc2626">{{ counts.wrong }}</b><span>Wrong</span></div>
+        <div class="stat"><b>{{ counts.skipped }}</b><span>Not answered</span></div>
+    </div>
+
+    <div class="rv-map">
+        {% for it in items %}
+        <a class="rv-chip {{ it.status }}" href="#q{{ loop.index }}" aria-label="Question {{ loop.index }}: {{ it.status }}">{{ loop.index }}</a>
+        {% endfor %}
+    </div>
+    <p class="hint" style="margin-top:10px">Green = correct, red = wrong, white = not answered.</p>
+</div>
+
+{% for it in items %}
+<div class="panel rv-q {{ it.status }}" id="q{{ loop.index }}">
+    <div class="rv-head">
+        <strong>Question {{ loop.index }}</strong>
+        <span class="pill {{ {'correct': 'ok', 'wrong': 'bad', 'skipped': 'wait'}[it.status] }}">
+            {{ {'correct': 'Correct', 'wrong': 'Wrong', 'skipped': 'Not answered'}[it.status] }}
+        </span>
+        <span class="hint">{% if it.awarded > 0 %}+{% endif %}{{ "%g"|format(it.awarded) }} marks</span>
+    </div>
+
+    <div class="q-text">{{ it.text }}</div>
+
+    {% for key, label in it.options %}
+    <div class="ropt {% if key == it.correct %}right{% elif key == it.selected %}wrong{% endif %}">
+        <span class="key">{{ key|upper }}</span>
+        <span>{{ label }}</span>
+        {% if key == it.correct and key == it.selected %}<em>Your answer (correct)</em>
+        {% elif key == it.correct %}<em>Correct answer</em>
+        {% elif key == it.selected %}<em>Your answer</em>{% endif %}
+    </div>
+    {% endfor %}
+</div>
+{% endfor %}
+{% endblock %}

@@ -51,23 +51,30 @@
     <h2>My results</h2>
     {% if results %}
     <div class="table-wrap">
-    <table class="table">
-        <thead><tr><th>Exam</th><th>Date</th><th>Score</th><th>Percentage</th></tr></thead>
+        <table class="table">
+        <thead><tr><th>Exam</th><th>Date</th><th>Score</th><th>Percentage</th><th>Answers</th></tr></thead>
         <tbody>
         {% for r in results %}
             <tr>
                 <td><strong>{{ r.title }}</strong></td>
                 <td>{{ r.started }}</td>
                 {% if r.hidden %}
-                    <td colspan="2"><span class="pill warn">Under administrator review</span></td>
+                    <td colspan="3"><span class="pill warn">Under administrator review</span></td>
                 {% else %}
                     <td>{{ "%g"|format(r.score) }} / {{ "%g"|format(r.total_marks) }}</td>
                     <td>{{ r.percent }}%</td>
+                    <td>
+                        {% if r.can_review %}
+                            <a href="{{ url_for('student_review', attempt_id=r.id) }}"><strong>View answers</strong></a>
+                        {% else %}
+                            <span class="hint">After the exam closes</span>
+                        {% endif %}
+                    </td>
                 {% endif %}
             </tr>
         {% endfor %}
         </tbody>
-    </table>
+        </table>
     </div>
     {% else %}
         <p class="sub">You have not completed any exam yet.</p>

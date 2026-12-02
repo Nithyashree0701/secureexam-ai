@@ -22,6 +22,45 @@
 
 {% if not locked %}
 <div class="panel" style="margin-bottom:24px">
+    <h3>Import questions from a CSV file</h3>
+    <p class="sub">Upload many questions at once. <a href="{{ url_for('admin_questions_sample') }}"><strong>Download the sample file</strong></a> to see the format.</p>
+
+    <form method="post" action="{{ url_for('admin_questions_import', exam_id=exam.id) }}" enctype="multipart/form-data">
+        <div class="field">
+            <label for="file">CSV file</label>
+            <input type="file" id="file" name="file" accept=".csv" required>
+        </div>
+        <div class="form-row">
+            <div class="field">
+                <label for="default_marks">Default marks</label>
+                <input type="number" id="default_marks" name="default_marks" step="0.01" min="0.01" value="1">
+            </div>
+            <div class="field">
+                <label for="default_negative">Default negative marks</label>
+                <input type="number" id="default_negative" name="default_negative" step="0.01" min="0" value="0">
+            </div>
+        </div>
+        <p class="hint">The defaults are used for rows where the marks columns are empty or missing.</p>
+        <label style="display:flex;gap:10px;align-items:center;font-size:14px;margin:8px 0 14px">
+            <input type="checkbox" name="replace" style="width:auto"> Replace all existing questions in this exam
+        </label>
+        <button type="submit" class="btn btn-primary" style="border:0;cursor:pointer">Import questions</button>
+    </form>
+
+    <details style="margin-top:16px">
+        <summary><strong>File format</strong></summary>
+        <p class="hint" style="margin-top:8px">The first row must be a header. Columns:</p>
+        <table class="table">
+            <tr><td><code>question</code></td><td>The question text (required)</td></tr>
+            <tr><td><code>option_a</code> to <code>option_d</code></td><td>The four options (required)</td></tr>
+            <tr><td><code>correct</code></td><td>a, b, c or d (required)</td></tr>
+            <tr><td><code>marks</code></td><td>Optional. Uses the default above if empty.</td></tr>
+            <tr><td><code>negative</code></td><td>Optional. Uses the default above if empty.</td></tr>
+        </table>
+        <p class="hint">In Excel, use <strong>Save As &gt; CSV</strong>. Maximum 500 questions per file.</p>
+    </details>
+</div>
+<div class="panel" style="margin-bottom:24px">
     <h3>{{ 'Edit question' if editing.id else 'Add a question' }}</h3>
     <form method="post">
         <input type="hidden" name="qid" value="{{ editing.id or '' }}">

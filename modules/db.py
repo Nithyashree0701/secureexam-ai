@@ -37,5 +37,9 @@ def init_db():
         if name not in attempt_cols:
             conn.execute(f"ALTER TABLE exam_attempts ADD COLUMN {name} {ddl}")
 
+    exam_cols = [r["name"] for r in conn.execute("PRAGMA table_info(exams)")]
+    if "show_answers" not in exam_cols:
+        conn.execute("ALTER TABLE exams ADD COLUMN show_answers INTEGER NOT NULL DEFAULT 0")
+
     conn.commit()
     conn.close()

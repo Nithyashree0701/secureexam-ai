@@ -203,6 +203,14 @@ def finalize_overdue(conn):
         grade_attempt(conn, r["id"])
     conn.commit()
 
+def result_hidden(attempt):
+    """Score and answers are withheld while an integrity review is open or misconduct is confirmed."""
+    return attempt["review_status"] == "confirmed" or (
+        attempt["suspended"] and attempt["review_status"] == "pending")
+
+
+def answers_released(exam, now):
+    return bool(exam["show_answers"]) or now > parse_dt(exam["end_time"])
 
 # ---------------------------------------------------------------- public and auth pages
 @app.route("/")
@@ -309,7 +317,8 @@ def student_dashboard():
     ).fetchall()
     result_rows = conn.execute("""
         SELECT a.id, a.score, a.total_marks, a.suspended, a.review_status,
-               datetime(a.started_at, 'localtime') AS started, e.title
+               datetime(a.started_at, 'localtime') AS started,
+               e.title, e.show_answers, e.end_time
         FROM exam_attempts a JOIN exams e ON e.id = a.exam_id
         WHERE a.user_id = ? AND a.submitted = 1 ORDER BY a.id DESC
     """, (session["user_id"],)).fetchall()
@@ -322,7 +331,8 @@ def student_dashboard():
     results = []
     for r in result_rows:
         d = dict(r)
-        d["hidden"] = r["review_status"] == "confirmed" or (r["suspended"] and r["review_status"] == "pending")
+        d["hidden"] = result_hidden(r)
+        d["can_review"] = (not d["hidden"]) and answers_released(r, now)
         d["percent"] = round(100 * r["score"] / r["total_marks"], 1) if r["total_marks"] else 0
         results.append(d)
 
@@ -372,6 +382,59 @@ def exam_select(exam_id):
     session["exam_id"] = exam_id
     return redirect(url_for("exam"))
 
+@app.route("/student/result/<int:attempt_id>")
+@login_required
+def student_review(attempt_id):
+    if session.get("role") == "admin":
+        abort(403)
+    conn = get_db()
+    finalize_overdue(conn)
+    attempt = conn.execute("""
+        SELECT a.*, e.title, e.show_answers, e.end_time
+        FROM exam_attempts a JOIN exams e ON e.id = a.exam_id
+        WHERE a.id = ? AND a.user_id = ? AND a.submitted = 1
+    """, (attempt_id, session["user_id"])).fetchone()
+    if attempt is None:
+        conn.close()
+        abort(404)
+
+    if result_hidden(attempt):
+        conn.close()
+        flash("Your result is under administrator review.", "error")
+        return redirect(url_for("student_dashboard"))
+    if not answers_released(attempt, now_local()):
+        conn.close()
+        flash("Answers will be available after the exam closes on " + pretty(attempt["end_time"]) + ".", "error")
+        return redirect(url_for("student_dashboard"))
+
+    rows = conn.execute("""
+        SELECT q.text, q.option_a, q.option_b, q.option_c, q.option_d,
+               q.correct, q.marks, q.negative, a.selected
+        FROM questions q
+        LEFT JOIN answers a ON a.question_id = q.id AND a.attempt_id = ?
+        WHERE q.exam_id = ? ORDER BY q.position, q.id
+    """, (attempt_id, attempt["exam_id"])).fetchall()
+    conn.close()
+
+    items = []
+    counts = {"correct": 0, "wrong": 0, "skipped": 0}
+    for q in rows:
+        if not q["selected"]:
+            status, awarded = "skipped", 0
+        elif q["selected"] == q["correct"]:
+            status, awarded = "correct", q["marks"]
+        else:
+            status, awarded = "wrong", (-q["negative"] if q["negative"] else 0)
+        counts[status] += 1
+        items.append({
+            "text": q["text"], "status": status, "awarded": awarded,
+            "correct": q["correct"], "selected": q["selected"],
+            "options": [("a", q["option_a"]), ("b", q["option_b"]), ("c", q["option_c"]), ("d", q["option_d"])],
+        })
+
+    percent = round(100 * attempt["score"] / attempt["total_marks"], 1) if attempt["total_marks"] else 0
+    return render_template("student_review.html", attempt=attempt, items=items,
+                           counts=counts, percent=percent)
 
 # ---------------------------------------------------------------- exam flow
 @app.route("/exam")
@@ -876,7 +939,10 @@ def read_exam_form():
     if end <= start:
         return None, "The closing time must be after the opening time."
     return {"title": title, "description": description, "duration": duration,
-            "start": start.isoformat(timespec="seconds"), "end": end.isoformat(timespec="seconds")}, None
+            "start": start.isoformat(timespec="seconds"), "end": end.isoformat(timespec="seconds"),
+            "show_answers": 1 if request.form.get("show_answers") == "on" else 0}, None
+
+
 
 
 @app.route("/admin/exams")
@@ -923,9 +989,11 @@ def admin_exam_form(exam_id=None):
     if exam_row:
         form = {"title": exam_row["title"], "description": exam_row["description"] or "",
                 "duration": exam_row["duration_minutes"],
-                "start": exam_row["start_time"][:16], "end": exam_row["end_time"][:16]}
+                "start": exam_row["start_time"][:16], "end": exam_row["end_time"][:16],
+                "show_answers": exam_row["show_answers"]}
     else:
-        form = {"title": "", "description": "", "duration": 180, "start": "", "end": ""}
+        form = {"title": "", "description": "", "duration": 180, "start": "", "end": "",
+                "show_answers": 0}
 
     if request.method == "POST":
         values, error = read_exam_form()
@@ -934,16 +1002,20 @@ def admin_exam_form(exam_id=None):
             form = request.form.to_dict()
         elif exam_row:
             conn.execute(
-                "UPDATE exams SET title = ?, description = ?, duration_minutes = ?, start_time = ?, end_time = ? WHERE id = ?",
-                (values["title"], values["description"], values["duration"], values["start"], values["end"], exam_id))
+                "UPDATE exams SET title = ?, description = ?, duration_minutes = ?, start_time = ?, "
+                "end_time = ?, show_answers = ? WHERE id = ?",
+                (values["title"], values["description"], values["duration"], values["start"],
+                 values["end"], values["show_answers"], exam_id))
             conn.commit()
             conn.close()
             flash("Exam updated.", "success")
             return redirect(url_for("admin_exams"))
         else:
             cur = conn.execute(
-                "INSERT INTO exams (title, description, duration_minutes, start_time, end_time, created_by) VALUES (?, ?, ?, ?, ?, ?)",
-                (values["title"], values["description"], values["duration"], values["start"], values["end"], session["user_id"]))
+                "INSERT INTO exams (title, description, duration_minutes, start_time, end_time, "
+                "show_answers, created_by) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (values["title"], values["description"], values["duration"], values["start"],
+                 values["end"], values["show_answers"], session["user_id"]))
             conn.commit()
             new_id = cur.lastrowid
             conn.close()
@@ -1079,6 +1151,157 @@ def admin_question_delete(question_id):
     conn.close()
     return redirect(url_for("admin_exam_questions", exam_id=exam_id))
 
+CSV_LOOKUP = {
+    "question": "text", "text": "text", "question_text": "text",
+    "option_a": "option_a", "optiona": "option_a", "a": "option_a",
+    "option_b": "option_b", "optionb": "option_b", "b": "option_b",
+    "option_c": "option_c", "optionc": "option_c", "c": "option_c",
+    "option_d": "option_d", "optiond": "option_d", "d": "option_d",
+    "correct": "correct", "answer": "correct", "correct_answer": "correct", "correct_option": "correct",
+    "marks": "marks", "mark": "marks",
+    "negative": "negative", "negative_marks": "negative", "negative_marking": "negative",
+}
+MAX_IMPORT_ROWS = 500
+
+
+def parse_question_csv(raw, default_marks, default_negative):
+    """Return (questions, errors). Nothing is saved here."""
+    try:
+        text = raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        text = raw.decode("cp1252", errors="replace")      # Excel's default "CSV" on Windows
+
+    lines = text.splitlines()
+    if not lines or not lines[0].strip():
+        return [], ["The file is empty."]
+    delimiter = ";" if lines[0].count(";") > lines[0].count(",") else ","
+    reader = csv.reader(io.StringIO(text), delimiter=delimiter)
+    header = next(reader, [])
+
+    columns = {}
+    for index, name in enumerate(header):
+        field = CSV_LOOKUP.get(re.sub(r"[\s\-]+", "_", name.strip().lower()))
+        if field and field not in columns:
+            columns[field] = index
+    needed = ["text", "option_a", "option_b", "option_c", "option_d", "correct"]
+    missing = [f for f in needed if f not in columns]
+    if missing:
+        return [], ["Missing column(s): " + ", ".join(missing) + ". Download the sample file to see the format."]
+
+    def cell(row, field):
+        i = columns.get(field)
+        return row[i].strip() if i is not None and i < len(row) else ""
+
+    questions, errors, seen = [], [], 0
+    for number, row in enumerate(reader, start=2):
+        if not any(c.strip() for c in row):
+            continue
+        seen += 1
+        if seen > MAX_IMPORT_ROWS:
+            errors.append(f"The file has more than {MAX_IMPORT_ROWS} questions. Please split it.")
+            break
+
+        problems = []
+        qtext = cell(row, "text")
+        options = [cell(row, "option_" + k) for k in "abcd"]
+        correct = cell(row, "correct").lower()
+
+        if not qtext:
+            problems.append("the question is empty")
+        elif len(qtext) > 2000:
+            problems.append("the question is longer than 2000 characters")
+        if not all(options):
+            problems.append("all four options are required")
+        elif any(len(o) > 300 for o in options):
+            problems.append("an option is longer than 300 characters")
+        if correct not in list("abcd"):
+            problems.append("the correct answer must be a, b, c or d")
+        try:
+            marks = float(cell(row, "marks") or default_marks)
+            negative = float(cell(row, "negative") or default_negative)
+            if marks <= 0 or negative < 0:
+                problems.append("marks must be above 0 and negative marks cannot be below 0")
+        except ValueError:
+            problems.append("marks and negative marks must be numbers")
+
+        if problems:
+            errors.append(f"Row {number}: " + "; ".join(problems) + ".")
+        else:
+            questions.append((qtext, *options, correct, marks, negative))
+    return questions, errors
+
+
+@app.route("/admin/questions/sample.csv")
+@admin_required
+def admin_questions_sample():
+    out = io.StringIO()
+    writer = csv.writer(out)
+    writer.writerow(["question", "option_a", "option_b", "option_c", "option_d", "correct", "marks", "negative"])
+    writer.writerow(["Which protocol is used to load secure web pages?", "HTTP", "HTTPS", "FTP", "SMTP", "b", 1, 0.33])
+    writer.writerow(["What does CPU stand for?", "Central Processing Unit", "Computer Personal Unit",
+                     "Central Program Utility", "Control Processing Unit", "a", 1, 0.33])
+    return Response(out.getvalue(), mimetype="text/csv",
+                    headers={"Content-Disposition": "attachment; filename=questions_sample.csv"})
+
+
+@app.route("/admin/exams/<int:exam_id>/questions/import", methods=["POST"])
+@admin_required
+def admin_questions_import(exam_id):
+    conn = get_db()
+    exam_row = conn.execute("SELECT id FROM exams WHERE id = ?", (exam_id,)).fetchone()
+    if exam_row is None:
+        conn.close()
+        abort(404)
+    locked = conn.execute("SELECT COUNT(*) FROM exam_attempts WHERE exam_id = ?", (exam_id,)).fetchone()[0] > 0
+    back = redirect(url_for("admin_exam_questions", exam_id=exam_id))
+    if locked:
+        conn.close()
+        flash("Candidates have already attempted this exam, so its questions can no longer be changed.", "error")
+        return back
+
+    upload = request.files.get("file")
+    if not upload or not upload.filename:
+        conn.close()
+        flash("Please choose a CSV file.", "error")
+        return back
+    if not upload.filename.lower().endswith(".csv"):
+        conn.close()
+        flash("The file must be a .csv file. In Excel use Save As > CSV.", "error")
+        return back
+    try:
+        default_marks = float(request.form.get("default_marks", "1"))
+        default_negative = float(request.form.get("default_negative", "0"))
+    except ValueError:
+        conn.close()
+        flash("Default marks must be numbers.", "error")
+        return back
+
+    parsed, errors = parse_question_csv(upload.read(), default_marks, default_negative)
+    if errors:
+        conn.close()
+        flash("Nothing was imported. Please fix these problems and upload the file again:", "error")
+        for message in errors[:8]:
+            flash(message, "error")
+        if len(errors) > 8:
+            flash(f"...and {len(errors) - 8} more problem(s).", "error")
+        return back
+    if not parsed:
+        conn.close()
+        flash("The file contains no questions.", "error")
+        return back
+
+    if request.form.get("replace") == "on":
+        conn.execute("DELETE FROM questions WHERE exam_id = ?", (exam_id,))
+    position = conn.execute(
+        "SELECT COALESCE(MAX(position), 0) FROM questions WHERE exam_id = ?", (exam_id,)).fetchone()[0]
+    conn.executemany(
+        "INSERT INTO questions (exam_id, position, text, option_a, option_b, option_c, option_d, "
+        "correct, marks, negative) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        [(exam_id, position + i, *q) for i, q in enumerate(parsed, start=1)])
+    conn.commit()
+    conn.close()
+    flash(f"{len(parsed)} question(s) imported.", "success")
+    return back
 
 if __name__ == "__main__":
     app.run(debug=True)
