@@ -25,20 +25,35 @@
     <div class="table-wrap">
     <table class="table">
         <thead>
-            <tr><th>ID</th><th>Candidate</th><th>Exam</th><th>Marks</th><th>Started</th><th>Duration</th><th>Violations</th><th>Risk</th><th>Status</th><th></th></tr>
+            <tr>
+                <th>ID</th>
+                <th>Candidate</th>
+                <th>Exam</th>
+                <th>Marks</th>
+                <th>Started</th>
+                <th>Duration</th>
+                <th>Violations</th>
+                <th>Risk</th>
+                <th>Status</th>
+                <th></th>
+            </tr>
         </thead>
         <tbody>
         {% for r in rows %}
             <tr>
                 <td>#{{ r.id }}</td>
                 <td><strong>{{ r.full_name }}</strong><br><span class="hint">{{ r.email }}</span></td>
-                <td>{{ r.started }}</td>
                 <td>{{ r.exam_title or '-' }}</td>
-                <td>{% if r.score is not none %}{{ "%g"|format(r.score) }} / {{ "%g"|format(r.total_marks) }}{% else %}-{% endif %}</td>
+                <td>
+                    {% if r.score is not none and r.total_marks is not none %}
+                        {{ "%g"|format(r.score) }} / {{ "%g"|format(r.total_marks) }}
+                    {% else %}-{% endif %}
+                </td>
+                <td>{{ r.started }}</td>
                 <td>{% if r.minutes is none %}In progress{% else %}{{ r.minutes }} min{% endif %}</td>
                 <td>{{ r.violations }}</td>
                 <td>
-                    <strong>{{ r.score }}</strong>
+                    <strong>{{ r.risk }}</strong>
                     <span class="pill {{ {'Low': 'ok', 'Medium': 'warn', 'High': 'bad'}[r.level] }}">{{ r.level }}</span>
                 </td>
                 <td>{{ r.review_status|status_label }}{% if r.suspended %}<br><span class="hint">Auto-suspended</span>{% endif %}</td>

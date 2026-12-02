@@ -1,33 +1,30 @@
-import sqlite3
-from functools import wraps
-import re
 import csv
 import io
-from datetime import datetime, timedelta
-
-from flask import abort, Response, send_from_directory
-from modules import risk
-import time
-from pathlib import Path
 import random
+import re
 import secrets
-from modules import face_auth, objects, audio, deepfake
+import sqlite3
+import time
+from datetime import datetime, timedelta
+from functools import wraps
+from pathlib import Path
+
 import cv2
-import numpy as np
-from flask import Flask, render_template, request, redirect, url_for, session, flash, jsonify
+from flask import (Flask, Response, abort, flash, jsonify, redirect, render_template,
+                   request, send_from_directory, session, url_for)
+from werkzeug.security import check_password_hash, generate_password_hash
 
-
-from werkzeug.security import generate_password_hash, check_password_hash
-
+from modules import audio, deepfake, face_auth, objects, risk
 from modules.db import get_db, init_db
 
 app = Flask(__name__)
-app.secret_key = "change-this-later"
+app.secret_key = "change-this-later"      # moved to a .env file in the final cleanup phase
 app.config["MAX_CONTENT_LENGTH"] = 3 * 1024 * 1024  # reject uploads over 3 MB
+
 BASE_DIR = Path(__file__).resolve().parent
 EVIDENCE_DIR = BASE_DIR / "evidence"
 
-# violation type -> severity points (used later for risk scoring)
+# violation type -> severity points
 VIOLATIONS = {
     "NO_FACE": 2,
     "MULTIPLE_FACES": 3,
@@ -51,9 +48,27 @@ VIOLATIONS = {
 }
 CHALLENGES = ["BLINK", "TURN_LEFT", "TURN_RIGHT"]
 
+DT_FORMAT = "%Y-%m-%dT%H:%M"      # format of the browser's datetime-local input
+
+EXAM_PILLS = {
+    "open": ("Open now", "ok"),
+    "inprogress": ("In progress", "warn"),
+    "upcoming": ("Upcoming", "wait"),
+    "closed": ("Closed", "bad"),
+    "completed": ("Completed", "ok"),
+}
+
+STATUS_LABELS = {
+    "pending": "Pending review",
+    "cleared": "Cleared",
+    "confirmed": "Misconduct confirmed",
+    "followup": "Needs follow-up",
+}
+
 init_db()
 
 
+# ---------------------------------------------------------------- access control
 def login_required(view):
     @wraps(view)
     def wrapped(*args, **kwargs):
@@ -61,6 +76,7 @@ def login_required(view):
             return redirect(url_for("login"))
         return view(*args, **kwargs)
     return wrapped
+
 
 def admin_required(view):
     @wraps(view)
@@ -73,6 +89,122 @@ def admin_required(view):
     return wrapped
 
 
+# ---------------------------------------------------------------- validation
+EMAIL_PATTERN = re.compile(r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}$")
+
+
+def email_error(email):
+    """Return an error message if the email is not valid, otherwise None."""
+    if not email:
+        return "Please enter your email address."
+    if len(email) > 254:
+        return "The email address is too long."
+    if not EMAIL_PATTERN.match(email):
+        return "Please enter a valid email address, for example name@example.com."
+    if ".." in email:
+        return "The email address must not contain consecutive dots."
+    return None
+
+
+def password_error(password):
+    """Return an error message if the password is not acceptable, otherwise None."""
+    if len(password) < 8:
+        return "Your password must contain at least 8 characters."
+    if re.search(r"\s", password):
+        return "Your password must not contain spaces."
+    if not re.search(r"[A-Z]", password):
+        return "Your password must include at least one uppercase letter."
+    if not re.search(r"[a-z]", password):
+        return "Your password must include at least one lowercase letter."
+    if not re.search(r"\d", password):
+        return "Your password must include at least one number."
+    if not re.search(r"[^A-Za-z0-9\s]", password):
+        return "Your password must include at least one special character."
+    return None
+
+
+# ---------------------------------------------------------------- date and exam helpers
+def now_local():
+    return datetime.now().replace(microsecond=0)
+
+
+def parse_dt(value):
+    return datetime.fromisoformat(value)
+
+
+def pretty(value):
+    try:
+        return parse_dt(value).strftime("%d %b %Y, %I:%M %p")
+    except (TypeError, ValueError):
+        return value or ""
+
+
+@app.template_filter("fmt_dt")
+def fmt_dt(value):
+    return pretty(value)
+
+
+@app.template_filter("status_label")
+def status_label(value):
+    return STATUS_LABELS.get(value, value)
+
+
+@app.template_filter("type_label")
+def type_label(value):
+    return value.replace("_", " ").title()
+
+
+def exam_status(exam, attempt, now):
+    if attempt and attempt["submitted"]:
+        return "completed"
+    if attempt:
+        return "inprogress"
+    if now < parse_dt(exam["start_time"]):
+        return "upcoming"
+    if now > parse_dt(exam["end_time"]):
+        return "closed"
+    return "open"
+
+
+def grade_attempt(conn, attempt_id):
+    """Score an attempt on the server and mark it submitted. Safe to call twice."""
+    attempt = conn.execute(
+        "SELECT exam_id, submitted FROM exam_attempts WHERE id = ?", (attempt_id,)
+    ).fetchone()
+    if attempt is None or attempt["exam_id"] is None or attempt["submitted"]:
+        return
+    rows = conn.execute("""
+        SELECT q.marks, q.negative, q.correct, a.selected
+        FROM questions q
+        LEFT JOIN answers a ON a.question_id = q.id AND a.attempt_id = ?
+        WHERE q.exam_id = ?
+    """, (attempt_id, attempt["exam_id"])).fetchall()
+
+    score = total = 0.0
+    for r in rows:
+        total += r["marks"]
+        if r["selected"]:
+            score += r["marks"] if r["selected"] == r["correct"] else -r["negative"]
+    conn.execute(
+        "UPDATE exam_attempts SET submitted = 1, score = ?, total_marks = ?, "
+        "ended_at = COALESCE(ended_at, CURRENT_TIMESTAMP) WHERE id = ?",
+        (round(score, 2), total, attempt_id),
+    )
+
+
+def finalize_overdue(conn):
+    """Auto-submit attempts whose time has run out (for example, the browser was closed)."""
+    now = now_local().isoformat(timespec="seconds")
+    rows = conn.execute(
+        "SELECT id FROM exam_attempts WHERE submitted = 0 AND exam_id IS NOT NULL "
+        "AND deadline IS NOT NULL AND deadline < ?", (now,)
+    ).fetchall()
+    for r in rows:
+        grade_attempt(conn, r["id"])
+    conn.commit()
+
+
+# ---------------------------------------------------------------- public and auth pages
 @app.route("/")
 def home():
     return render_template("index.html")
@@ -122,37 +254,6 @@ def register():
 
     return render_template("register.html")
 
-EMAIL_PATTERN = re.compile(r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}$")
-
-
-def email_error(email):
-    """Return an error message if the email is not valid, otherwise None."""
-    if not email:
-        return "Please enter your email address."
-    if len(email) > 254:
-        return "The email address is too long."
-    if not EMAIL_PATTERN.match(email):
-        return "Please enter a valid email address, for example name@example.com."
-    if ".." in email:
-        return "The email address must not contain consecutive dots."
-    return None
-
-def password_error(password):
-    """Return an error message if the password is not acceptable, otherwise None."""
-    if len(password) < 8:
-        return "Your password must contain at least 8 characters."
-    if re.search(r"\s", password):
-        return "Your password must not contain spaces."
-    if not re.search(r"[A-Z]", password):
-        return "Your password must include at least one uppercase letter."
-    if not re.search(r"[a-z]", password):
-        return "Your password must include at least one lowercase letter."
-    if not re.search(r"\d", password):
-        return "Your password must include at least one number."
-    if not re.search(r"[^A-Za-z0-9\s]", password):
-        return "Your password must include at least one special character."
-    return None
-
 
 @app.route("/login", methods=["GET", "POST"])
 def login():
@@ -175,13 +276,104 @@ def login():
             if user["role"] == "admin":
                 return redirect(url_for("admin_dashboard"))
             return redirect(url_for("student_dashboard"))
-            return redirect(url_for("exam"))
 
         flash("Invalid email or password.", "error")
 
     return render_template("login.html")
 
 
+@app.route("/logout")
+def logout():
+    session.clear()
+    return redirect(url_for("home"))
+
+
+# ---------------------------------------------------------------- student dashboard
+@app.route("/student")
+@login_required
+def student_dashboard():
+    if session.get("role") == "admin":
+        return redirect(url_for("admin_dashboard"))
+
+    conn = get_db()
+    finalize_overdue(conn)
+    exams = conn.execute("""
+        SELECT e.*,
+               (SELECT COUNT(*) FROM questions q WHERE q.exam_id = e.id) AS qcount,
+               (SELECT COALESCE(SUM(marks), 0) FROM questions q WHERE q.exam_id = e.id) AS total_marks
+        FROM exams e WHERE e.published = 1 ORDER BY e.start_time DESC
+    """).fetchall()
+    attempts = conn.execute(
+        "SELECT * FROM exam_attempts WHERE user_id = ? AND exam_id IS NOT NULL ORDER BY id",
+        (session["user_id"],),
+    ).fetchall()
+    result_rows = conn.execute("""
+        SELECT a.id, a.score, a.total_marks, a.suspended, a.review_status,
+               datetime(a.started_at, 'localtime') AS started, e.title
+        FROM exam_attempts a JOIN exams e ON e.id = a.exam_id
+        WHERE a.user_id = ? AND a.submitted = 1 ORDER BY a.id DESC
+    """, (session["user_id"],)).fetchall()
+    conn.close()
+
+    latest = {a["exam_id"]: a for a in attempts}
+    now = now_local()
+    cards = [{**dict(e), "status": exam_status(e, latest.get(e["id"]), now)} for e in exams]
+
+    results = []
+    for r in result_rows:
+        d = dict(r)
+        d["hidden"] = r["review_status"] == "confirmed" or (r["suspended"] and r["review_status"] == "pending")
+        d["percent"] = round(100 * r["score"] / r["total_marks"], 1) if r["total_marks"] else 0
+        results.append(d)
+
+    shown = [r["percent"] for r in results if not r["hidden"]]
+    stats = {
+        "open": sum(1 for c in cards if c["status"] in ("open", "inprogress")),
+        "upcoming": sum(1 for c in cards if c["status"] == "upcoming"),
+        "completed": len(results),
+        "average": round(sum(shown) / len(shown), 1) if shown else None,
+    }
+    return render_template("student_dashboard.html", name=session["name"], cards=cards,
+                           results=results, stats=stats, pills=EXAM_PILLS)
+
+
+@app.route("/exam/select/<int:exam_id>")
+@login_required
+def exam_select(exam_id):
+    if session.get("role") == "admin":
+        abort(403)
+    conn = get_db()
+    finalize_overdue(conn)
+    exam_row = conn.execute("SELECT * FROM exams WHERE id = ? AND published = 1", (exam_id,)).fetchone()
+    if exam_row is None:
+        conn.close()
+        abort(404)
+    attempt = conn.execute(
+        "SELECT * FROM exam_attempts WHERE user_id = ? AND exam_id = ? ORDER BY id DESC LIMIT 1",
+        (session["user_id"], exam_id),
+    ).fetchone()
+    qcount = conn.execute("SELECT COUNT(*) FROM questions WHERE exam_id = ?", (exam_id,)).fetchone()[0]
+    conn.close()
+
+    status = exam_status(exam_row, attempt, now_local())
+    message = None
+    if status == "completed":
+        message = "You have already completed this exam."
+    elif status == "upcoming":
+        message = "This exam opens on " + pretty(exam_row["start_time"]) + "."
+    elif status == "closed":
+        message = "This exam closed on " + pretty(exam_row["end_time"]) + "."
+    elif qcount == 0:
+        message = "This exam has no questions yet."
+    if message:
+        flash(message, "error")
+        return redirect(url_for("student_dashboard"))
+
+    session["exam_id"] = exam_id
+    return redirect(url_for("exam"))
+
+
+# ---------------------------------------------------------------- exam flow
 @app.route("/exam")
 @login_required
 def exam():
@@ -211,8 +403,6 @@ def exam():
     for key in ("consented", "face_verified", "attempt_id", "liveness"):
         session.pop(key, None)
     return render_template("exam_check.html", name=session["name"], exam=exam_row)
-
-
 
 
 @app.route("/exam/start", methods=["POST"])
@@ -310,11 +500,51 @@ def exam_finish():
         session.pop(key, None)
     return render_template("exam_done.html", name=session["name"], suspended=suspended)
 
-@app.route("/logout")
-def logout():
-    session.clear()
-    return redirect(url_for("home"))
 
+@app.route("/api/exam/answer", methods=["POST"])
+@login_required
+def api_exam_answer():
+    attempt_id = session.get("attempt_id")
+    if not attempt_id:
+        return jsonify(ok=False, message="No active exam."), 400
+
+    data = request.get_json(silent=True) or {}
+    try:
+        question_id = int(data.get("question_id"))
+    except (TypeError, ValueError):
+        return jsonify(ok=False, message="Invalid question."), 400
+    selected = data.get("selected")
+    if selected not in (None, "a", "b", "c", "d"):
+        return jsonify(ok=False, message="Invalid answer."), 400
+    marked = 1 if data.get("marked") else 0
+
+    conn = get_db()
+    attempt = conn.execute(
+        "SELECT exam_id, deadline, submitted FROM exam_attempts WHERE id = ? AND user_id = ?",
+        (attempt_id, session["user_id"]),
+    ).fetchone()
+    if (attempt is None or attempt["submitted"]
+            or now_local() > parse_dt(attempt["deadline"]) + timedelta(seconds=5)):
+        conn.close()
+        return jsonify(ok=False, message="The exam time is over. Your answer was not saved."), 403
+
+    valid = conn.execute("SELECT 1 FROM questions WHERE id = ? AND exam_id = ?",
+                         (question_id, attempt["exam_id"])).fetchone()
+    if not valid:
+        conn.close()
+        return jsonify(ok=False, message="Invalid question."), 400
+
+    conn.execute("""
+        INSERT INTO answers (attempt_id, question_id, selected, marked) VALUES (?, ?, ?, ?)
+        ON CONFLICT(attempt_id, question_id)
+        DO UPDATE SET selected = excluded.selected, marked = excluded.marked
+    """, (attempt_id, question_id, selected, marked))
+    conn.commit()
+    conn.close()
+    return jsonify(ok=True)
+
+
+# ---------------------------------------------------------------- face and liveness
 @app.route("/face/enroll")
 @login_required
 def face_enroll_page():
@@ -400,6 +630,8 @@ def api_liveness_complete():
     session["face_verified"] = True
     return jsonify(ok=True, message="Identity and liveness verified.")
 
+
+# ---------------------------------------------------------------- monitoring APIs
 @app.route("/api/violation", methods=["POST"])
 @login_required
 def api_violation():
@@ -439,6 +671,7 @@ def api_violation():
     # The candidate is not told the score, only the count and whether the exam is suspended.
     return jsonify(ok=True, total=len(rows), suspend=suspend)
 
+
 @app.route("/api/detect", methods=["POST"])
 @login_required
 def api_detect():
@@ -451,6 +684,7 @@ def api_detect():
         return jsonify(ok=False, message="The image could not be read."), 400
 
     return jsonify(ok=True, detections=objects.detect(image))
+
 
 @app.route("/api/audio/analyze", methods=["POST"])
 @login_required
@@ -467,6 +701,7 @@ def api_audio_analyze():
     except Exception:
         return jsonify(ok=False, message="Audio could not be analysed."), 400
     return jsonify(ok=True, **result)
+
 
 @app.route("/api/deepfake", methods=["POST"])
 @login_required
@@ -489,32 +724,19 @@ def api_deepfake():
     # score is included for testing only; remove it from the final version
     return jsonify(ok=True, checked=True, suspicious=value >= deepfake.THRESHOLD, score=value)
 
-STATUS_LABELS = {
-    "pending": "Pending review",
-    "cleared": "Cleared",
-    "confirmed": "Misconduct confirmed",
-    "followup": "Needs follow-up",
-}
 
-
-@app.template_filter("status_label")
-def status_label(value):
-    return STATUS_LABELS.get(value, value)
-
-
-@app.template_filter("type_label")
-def type_label(value):
-    return value.replace("_", " ").title()
-
-
+# ---------------------------------------------------------------- admin: attempts and review
 def build_attempt_rows():
     conn = get_db()
+    finalize_overdue(conn)
     attempts = conn.execute("""
-        SELECT a.id, a.suspended, a.review_status,
+        SELECT a.id, a.suspended, a.review_status, a.score, a.total_marks,
                datetime(a.started_at, 'localtime') AS started,
                CAST((julianday(a.ended_at) - julianday(a.started_at)) * 1440 AS INTEGER) AS minutes,
-               u.full_name, u.email
-        FROM exam_attempts a JOIN users u ON u.id = a.user_id
+               u.full_name, u.email, e.title AS exam_title
+        FROM exam_attempts a
+        JOIN users u ON u.id = a.user_id
+        LEFT JOIN exams e ON e.id = a.exam_id
         ORDER BY a.id DESC
     """).fetchall()
     violations = conn.execute("SELECT attempt_id, type, severity FROM violations").fetchall()
@@ -528,7 +750,8 @@ def build_attempt_rows():
     for a in attempts:
         items = grouped.get(a["id"], [])
         summary = risk.calculate(items)
-        rows.append({**dict(a), "violations": len(items), "score": summary["score"], "level": summary["level"]})
+        # "score" stays the exam marks; the proctoring risk number is "risk"
+        rows.append({**dict(a), "violations": len(items), "risk": summary["score"], "level": summary["level"]})
     return rows
 
 
@@ -565,7 +788,7 @@ def admin_dashboard():
     if level in ("Low", "Medium", "High"):
         rows = [r for r in rows if r["level"] == level]
     if request.args.get("sort") == "risk":
-        rows.sort(key=lambda r: -r["score"])
+        rows.sort(key=lambda r: -r["risk"])
     return render_template("admin_dashboard.html", rows=rows, stats=stats, level=level)
 
 
@@ -621,222 +844,22 @@ def csv_safe(value):
 def admin_export():
     out = io.StringIO()
     writer = csv.writer(out)
-    writer.writerow(["Attempt", "Candidate", "Email", "Started", "Minutes", "Violations",
-                     "Risk score", "Risk level", "Suspended", "Review status"])
+    writer.writerow(["Attempt", "Candidate", "Email", "Exam", "Marks", "Total marks", "Started",
+                     "Minutes", "Violations", "Risk score", "Risk level", "Suspended", "Review status"])
     for r in build_attempt_rows():
-        writer.writerow([r["id"], csv_safe(r["full_name"]), csv_safe(r["email"]), r["started"],
-                         r["minutes"] if r["minutes"] is not None else "", r["violations"],
-                         r["score"], r["level"], "Yes" if r["suspended"] else "No",
-                         STATUS_LABELS.get(r["review_status"], r["review_status"])])
+        writer.writerow([
+            r["id"], csv_safe(r["full_name"]), csv_safe(r["email"]), csv_safe(r["exam_title"]),
+            r["score"] if r["score"] is not None else "",
+            r["total_marks"] if r["total_marks"] is not None else "",
+            r["started"], r["minutes"] if r["minutes"] is not None else "",
+            r["violations"], r["risk"], r["level"], "Yes" if r["suspended"] else "No",
+            STATUS_LABELS.get(r["review_status"], r["review_status"]),
+        ])
     return Response(out.getvalue(), mimetype="text/csv",
                     headers={"Content-Disposition": "attachment; filename=secureexam_report.csv"})
 
-DT_FORMAT = "%Y-%m-%dT%H:%M"      # format of the browser's datetime-local input
 
-EXAM_PILLS = {
-    "open": ("Open now", "ok"),
-    "inprogress": ("In progress", "warn"),
-    "upcoming": ("Upcoming", "wait"),
-    "closed": ("Closed", "bad"),
-    "completed": ("Completed", "ok"),
-}
-
-
-def now_local():
-    return datetime.now().replace(microsecond=0)
-
-
-def parse_dt(value):
-    return datetime.fromisoformat(value)
-
-
-def pretty(value):
-    try:
-        return parse_dt(value).strftime("%d %b %Y, %I:%M %p")
-    except (TypeError, ValueError):
-        return value or ""
-
-
-@app.template_filter("fmt_dt")
-def fmt_dt(value):
-    return pretty(value)
-
-
-def exam_status(exam, attempt, now):
-    if attempt and attempt["submitted"]:
-        return "completed"
-    if attempt:
-        return "inprogress"
-    if now < parse_dt(exam["start_time"]):
-        return "upcoming"
-    if now > parse_dt(exam["end_time"]):
-        return "closed"
-    return "open"
-
-
-def grade_attempt(conn, attempt_id):
-    """Score an attempt on the server and mark it submitted. Safe to call twice."""
-    attempt = conn.execute(
-        "SELECT exam_id, submitted FROM exam_attempts WHERE id = ?", (attempt_id,)
-    ).fetchone()
-    if attempt is None or attempt["exam_id"] is None or attempt["submitted"]:
-        return
-    rows = conn.execute("""
-        SELECT q.marks, q.negative, q.correct, a.selected
-        FROM questions q
-        LEFT JOIN answers a ON a.question_id = q.id AND a.attempt_id = ?
-        WHERE q.exam_id = ?
-    """, (attempt_id, attempt["exam_id"])).fetchall()
-
-    score = total = 0.0
-    for r in rows:
-        total += r["marks"]
-        if r["selected"]:
-            score += r["marks"] if r["selected"] == r["correct"] else -r["negative"]
-    conn.execute(
-        "UPDATE exam_attempts SET submitted = 1, score = ?, total_marks = ?, "
-        "ended_at = COALESCE(ended_at, CURRENT_TIMESTAMP) WHERE id = ?",
-        (round(score, 2), total, attempt_id),
-    )
-
-
-def finalize_overdue(conn):
-    """Auto-submit attempts whose time has run out (for example, the browser was closed)."""
-    now = now_local().isoformat(timespec="seconds")
-    rows = conn.execute(
-        "SELECT id FROM exam_attempts WHERE submitted = 0 AND exam_id IS NOT NULL "
-        "AND deadline IS NOT NULL AND deadline < ?", (now,)
-    ).fetchall()
-    for r in rows:
-        grade_attempt(conn, r["id"])
-    conn.commit()
-
-@app.route("/student")
-@login_required
-def student_dashboard():
-    if session.get("role") == "admin":
-        return redirect(url_for("admin_dashboard"))
-
-    conn = get_db()
-    finalize_overdue(conn)
-    exams = conn.execute("""
-        SELECT e.*,
-               (SELECT COUNT(*) FROM questions q WHERE q.exam_id = e.id) AS qcount,
-               (SELECT COALESCE(SUM(marks), 0) FROM questions q WHERE q.exam_id = e.id) AS total_marks
-        FROM exams e WHERE e.published = 1 ORDER BY e.start_time DESC
-    """).fetchall()
-    attempts = conn.execute(
-        "SELECT * FROM exam_attempts WHERE user_id = ? AND exam_id IS NOT NULL ORDER BY id",
-        (session["user_id"],),
-    ).fetchall()
-    result_rows = conn.execute("""
-        SELECT a.id, a.score, a.total_marks, a.suspended, a.review_status,
-               datetime(a.started_at, 'localtime') AS started, e.title
-        FROM exam_attempts a JOIN exams e ON e.id = a.exam_id
-        WHERE a.user_id = ? AND a.submitted = 1 ORDER BY a.id DESC
-    """, (session["user_id"],)).fetchall()
-    conn.close()
-
-    latest = {a["exam_id"]: a for a in attempts}
-    now = now_local()
-    cards = [{**dict(e), "status": exam_status(e, latest.get(e["id"]), now)} for e in exams]
-
-    results = []
-    for r in result_rows:
-        d = dict(r)
-        d["hidden"] = r["review_status"] == "confirmed" or (r["suspended"] and r["review_status"] == "pending")
-        d["percent"] = round(100 * r["score"] / r["total_marks"], 1) if r["total_marks"] else 0
-        results.append(d)
-
-    shown = [r["percent"] for r in results if not r["hidden"]]
-    stats = {
-        "open": sum(1 for c in cards if c["status"] in ("open", "inprogress")),
-        "upcoming": sum(1 for c in cards if c["status"] == "upcoming"),
-        "completed": len(results),
-        "average": round(sum(shown) / len(shown), 1) if shown else None,
-    }
-    return render_template("student_dashboard.html", name=session["name"], cards=cards,
-                           results=results, stats=stats, pills=EXAM_PILLS)
-
-
-@app.route("/exam/select/<int:exam_id>")
-@login_required
-def exam_select(exam_id):
-    if session.get("role") == "admin":
-        abort(403)
-    conn = get_db()
-    finalize_overdue(conn)
-    exam_row = conn.execute("SELECT * FROM exams WHERE id = ? AND published = 1", (exam_id,)).fetchone()
-    if exam_row is None:
-        conn.close()
-        abort(404)
-    attempt = conn.execute(
-        "SELECT * FROM exam_attempts WHERE user_id = ? AND exam_id = ? ORDER BY id DESC LIMIT 1",
-        (session["user_id"], exam_id),
-    ).fetchone()
-    qcount = conn.execute("SELECT COUNT(*) FROM questions WHERE exam_id = ?", (exam_id,)).fetchone()[0]
-    conn.close()
-
-    status = exam_status(exam_row, attempt, now_local())
-    message = None
-    if status == "completed":
-        message = "You have already completed this exam."
-    elif status == "upcoming":
-        message = "This exam opens on " + pretty(exam_row["start_time"]) + "."
-    elif status == "closed":
-        message = "This exam closed on " + pretty(exam_row["end_time"]) + "."
-    elif qcount == 0:
-        message = "This exam has no questions yet."
-    if message:
-        flash(message, "error")
-        return redirect(url_for("student_dashboard"))
-
-    session["exam_id"] = exam_id
-    return redirect(url_for("exam"))
-
-
-@app.route("/api/exam/answer", methods=["POST"])
-@login_required
-def api_exam_answer():
-    attempt_id = session.get("attempt_id")
-    if not attempt_id:
-        return jsonify(ok=False, message="No active exam."), 400
-
-    data = request.get_json(silent=True) or {}
-    try:
-        question_id = int(data.get("question_id"))
-    except (TypeError, ValueError):
-        return jsonify(ok=False, message="Invalid question."), 400
-    selected = data.get("selected")
-    if selected not in (None, "a", "b", "c", "d"):
-        return jsonify(ok=False, message="Invalid answer."), 400
-    marked = 1 if data.get("marked") else 0
-
-    conn = get_db()
-    attempt = conn.execute(
-        "SELECT exam_id, deadline, submitted FROM exam_attempts WHERE id = ? AND user_id = ?",
-        (attempt_id, session["user_id"]),
-    ).fetchone()
-    if (attempt is None or attempt["submitted"]
-            or now_local() > parse_dt(attempt["deadline"]) + timedelta(seconds=5)):
-        conn.close()
-        return jsonify(ok=False, message="The exam time is over. Your answer was not saved."), 403
-
-    valid = conn.execute("SELECT 1 FROM questions WHERE id = ? AND exam_id = ?",
-                         (question_id, attempt["exam_id"])).fetchone()
-    if not valid:
-        conn.close()
-        return jsonify(ok=False, message="Invalid question."), 400
-
-    conn.execute("""
-        INSERT INTO answers (attempt_id, question_id, selected, marked) VALUES (?, ?, ?, ?)
-        ON CONFLICT(attempt_id, question_id)
-        DO UPDATE SET selected = excluded.selected, marked = excluded.marked
-    """, (attempt_id, question_id, selected, marked))
-    conn.commit()
-    conn.close()
-    return jsonify(ok=True)
-
+# ---------------------------------------------------------------- admin: exam builder
 def read_exam_form():
     title = request.form.get("title", "").strip()[:150]
     description = request.form.get("description", "").strip()[:500]
@@ -1055,6 +1078,7 @@ def admin_question_delete(question_id):
         flash("Question deleted.", "success")
     conn.close()
     return redirect(url_for("admin_exam_questions", exam_id=exam_id))
+
 
 if __name__ == "__main__":
     app.run(debug=True)
