@@ -4,6 +4,7 @@
 <div class="panel">
     <h2>System check</h2>
     <p class="sub">Exam: <strong>{{ exam.title }}</strong> ({{ exam.duration_minutes }} minutes). Welcome, {{ name }}. Please confirm that your camera and microphone work before you begin.</p>
+    
 
     <div class="check-grid">
         <div>
@@ -15,6 +16,7 @@
             <div class="mic-bar"><div id="mic-level"></div></div>
             <p class="hint">Speak normally. The green bar should move when you talk.</p>
             <button type="button" class="btn btn-ghost" id="test-btn">Test camera and microphone</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="alarm-test">Test warning sound</button>
         </div>
 
         <div>
@@ -45,5 +47,7 @@
 <script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh@0.4.1633559619/face_mesh.js" crossorigin="anonymous"></script>
 <script src="{{ url_for('static', filename='js/face.js') }}"></script>
 <script src="{{ url_for('static', filename='js/liveness.js') }}"></script>
+<script src="{{ url_for('static', filename='js/alarm.js') }}"></script>
 <script src="{{ url_for('static', filename='js/check.js') }}"></script>
+document.getElementById("alarm-test").addEventListener("click", function () { playAlarm("warning"); });
 {% endblock %}

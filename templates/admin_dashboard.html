@@ -1,6 +1,14 @@
 {% extends "base.html" %}
 {% block title %}Admin dashboard | SecureExam AI{% endblock %}
 {% block content %}
+<div class="panel" style="margin-bottom:24px">
+    <div class="admin-bar">
+        <h2>Live monitoring</h2>
+        <button type="button" class="btn btn-ghost btn-sm" id="alarm-toggle">Enable alarm sound</button>
+    </div>
+    <div class="alert error hidden" id="live-alert" style="margin-bottom:12px"></div>
+    <div id="live-list" class="hint">Checking...</div>
+</div>
 <div class="stats">
     <div class="stat"><b>{{ stats.total }}</b><span>Exam attempts</span></div>
     <div class="stat"><b>{{ stats.high }}</b><span>High risk</span></div>
@@ -71,4 +79,6 @@
         <p class="sub">No exam attempts match this view.</p>
     {% endif %}
 </div>
+<script src="{{ url_for('static', filename='js/alarm.js') }}"></script>
+<script src="{{ url_for('static', filename='js/admin_live.js') }}"></script>
 {% endblock %}

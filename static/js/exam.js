@@ -186,6 +186,7 @@ tick();
 
 // ---------- Begin ----------
 document.getElementById("begin-btn").addEventListener("click", async function () {
+    initAlarm();   // allow sound to play after user click
     try {
         stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
         document.getElementById("cam").srcObject = stream;

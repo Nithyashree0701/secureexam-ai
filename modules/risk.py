@@ -54,3 +54,15 @@ def suggest(final, risk_level):
     if risk_level == "High" and suggestion == "cleared":
         suggestion = "followup"
     return suggestion
+
+def stage(score):
+    """0 normal, 1 warning, 2 final warning, 3 suspend. Based on a share of SUSPEND_AT."""
+    if SUSPEND_AT is None:
+        return 0
+    if score >= SUSPEND_AT:
+        return 3
+    if score >= SUSPEND_AT * 0.75:
+        return 2
+    if score >= SUSPEND_AT * 0.5:
+        return 1
+    return 0

@@ -69,6 +69,7 @@
             <div class="check-item"><span>Monitor</span><span class="pill wait" id="monitor-status">Not started</span></div>
             <div class="check-item"><span>Audio</span><span class="pill wait" id="audio-status">Not started</span></div>
             <div class="check-item"><span>Warnings recorded</span><strong id="violation-count">0</strong></div>
+            <div class="check-item"><span>Warning level</span><span class="pill ok" id="stage-badge">Normal</span></div>
         </div>
 
         <div class="panel">
@@ -91,6 +92,7 @@
 <script type="application/json" id="exam-data">{{ data|tojson }}</script>
 <script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh@0.4.1633559619/face_mesh.js" crossorigin="anonymous"></script>
 <script src="{{ url_for('static', filename='js/face.js') }}"></script>
+<script src="{{ url_for('static', filename='js/alarm.js') }}"></script>
 <script src="{{ url_for('static', filename='js/monitor.js') }}"></script>
 <script src="{{ url_for('static', filename='js/browser.js') }}"></script>
 <script src="{{ url_for('static', filename='js/objects.js') }}"></script>

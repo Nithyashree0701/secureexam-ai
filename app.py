@@ -707,6 +707,21 @@ def api_violation():
     if vtype not in VIOLATIONS:
         return jsonify(ok=False, message="Unknown violation type."), 400
 
+    conn = get_db()
+    attempt = conn.execute(
+        "SELECT submitted, suspended FROM exam_attempts WHERE id = ? AND user_id = ?",
+        (attempt_id, session["user_id"]),
+    ).fetchone()
+    if attempt is None:
+        conn.close()
+        return jsonify(ok=False, message="No active exam."), 400
+
+    if attempt["submitted"]:          # the exam has already ended, so record nothing more
+        total = conn.execute("SELECT COUNT(*) FROM violations WHERE attempt_id = ?", (attempt_id,)).fetchone()[0]
+        conn.close()
+        return jsonify(ok=True, total=total, stage=3 if attempt["suspended"] else 0,
+                       suspend=bool(attempt["suspended"]))
+
     evidence_path = None
     image = face_auth.decode_image(data.get("image", ""))
     if image is not None:
@@ -716,7 +731,6 @@ def api_violation():
         cv2.imwrite(str(folder / filename), image)
         evidence_path = f"attempt_{attempt_id}/{filename}"
 
-    conn = get_db()
     conn.execute(
         "INSERT INTO violations (attempt_id, user_id, type, severity, evidence_path) VALUES (?, ?, ?, ?, ?)",
         (attempt_id, session["user_id"], vtype, VIOLATIONS[vtype], evidence_path),
@@ -725,14 +739,17 @@ def api_violation():
         "SELECT type, severity FROM violations WHERE attempt_id = ?", (attempt_id,)
     ).fetchall()
     summary = risk.calculate([(r["type"], r["severity"]) for r in rows])
-    suspend = risk.SUSPEND_AT is not None and summary["score"] >= risk.SUSPEND_AT
+    stage = risk.stage(summary["score"])
+    suspend = stage == 3
+
     if suspend:
         conn.execute("UPDATE exam_attempts SET suspended = 1 WHERE id = ?", (attempt_id,))
+        grade_attempt(conn, attempt_id)      # ends and scores the attempt on the server now
     conn.commit()
     conn.close()
 
-    # The candidate is not told the score, only the count and whether the exam is suspended.
-    return jsonify(ok=True, total=len(rows), suspend=suspend)
+    # The candidate learns the warning stage, never the score itself.
+    return jsonify(ok=True, total=len(rows), stage=stage, suspend=suspend)
 
 
 @app.route("/api/detect", methods=["POST"])
@@ -1365,6 +1382,41 @@ def admin_questions_import(exam_id):
     conn.close()
     flash(f"{len(parsed)} question(s) imported.", "success")
     return back
+
+@app.route("/admin/api/alerts")
+@admin_required
+def admin_alerts():
+    conn = get_db()
+    finalize_overdue(conn)
+    live = conn.execute("""
+        SELECT a.id, u.full_name, e.title
+        FROM exam_attempts a
+        JOIN users u ON u.id = a.user_id
+        LEFT JOIN exams e ON e.id = a.exam_id
+        WHERE a.exam_id IS NOT NULL AND a.submitted = 0
+    """).fetchall()
+    violations = conn.execute("""
+        SELECT v.attempt_id, v.type, v.severity
+        FROM violations v JOIN exam_attempts a ON a.id = v.attempt_id
+        WHERE a.exam_id IS NOT NULL AND a.submitted = 0
+    """).fetchall()
+    pending = conn.execute(
+        "SELECT COUNT(*) FROM exam_attempts WHERE suspended = 1 AND review_status = 'pending'"
+    ).fetchone()[0]
+    conn.close()
+
+    grouped = {}
+    for v in violations:
+        grouped.setdefault(v["attempt_id"], []).append((v["type"], v["severity"]))
+
+    attempts = []
+    for a in live:
+        summary = risk.calculate(grouped.get(a["id"], []))
+        attempts.append({"id": a["id"], "name": a["full_name"], "exam": a["title"] or "",
+                         "risk": summary["score"], "level": summary["level"],
+                         "stage": risk.stage(summary["score"]), "count": len(grouped.get(a["id"], []))})
+    attempts.sort(key=lambda x: -x["risk"])
+    return jsonify(live=attempts, pending_suspended=pending)
 
 if __name__ == "__main__":
     app.run(debug=True)

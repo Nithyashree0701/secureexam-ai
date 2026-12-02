@@ -32,14 +32,7 @@ function setStatus(text, cls) {
     if (el) { el.textContent = text; el.className = "pill " + cls; }
 }
 
-function showWarning(text) {
-    var el = document.getElementById("warning-banner");
-    if (!el) return;
-    el.textContent = text;
-    el.classList.remove("hidden");
-    clearTimeout(bannerTimer);
-    bannerTimer = setTimeout(function () { el.classList.add("hidden"); }, 5000);
-}
+
 
 function measure(lm) {
     var yaw = (lm[1].x - lm[234].x) / (lm[454].x - lm[234].x);
@@ -53,18 +46,53 @@ function average(list, key) {
     return list.reduce(function (sum, m) { return sum + m[key]; }, 0) / list.length;
 }
 
+var stageNow = 0;
+var STAGE_TEXT = {
+    1: "Warning: repeated integrity violations have been recorded. Please follow the exam rules.",
+    2: "FINAL WARNING: if violations continue, your exam will be ended automatically."
+};
+
+function setStage(stage) {
+    var el = document.getElementById("stage-badge");
+    if (!el) return;
+    el.textContent = ["Normal", "Warning", "Final warning", "Ending exam"][stage] || "Normal";
+    el.className = "pill " + (stage === 0 ? "ok" : stage === 1 ? "warn" : "bad");
+}
+
+function showWarning(text, ms) {
+    var el = document.getElementById("warning-banner");
+    if (!el) return;
+    el.textContent = text;
+    el.classList.remove("hidden");
+    clearTimeout(bannerTimer);
+    bannerTimer = setTimeout(function () { el.classList.add("hidden"); }, ms || 5000);
+}
+
 async function report(type) {
     showWarning(MESSAGES[type]);
+    var sound = "notice";
     try {
         var result = await postJSON("/api/violation", { type: type, image: captureFrame(videoEl) });
         if (result.ok) {
             violationCount = result.total;
             var counter = document.getElementById("violation-count");
             if (counter) counter.textContent = violationCount;
-            if (result.suspend && typeof suspendExam === "function") suspendExam();
-        }
 
+            var stage = result.stage || 0;
+            setStage(stage);
+
+            if (result.suspend) {
+                sound = "suspend";
+                showWarning("Your exam is being ended because of repeated integrity violations.", 9000);
+                if (typeof suspendExam === "function") setTimeout(suspendExam, 3000);
+            } else if (stage > stageNow && stage >= 1) {
+                sound = stage >= 2 ? "final" : "warning";
+                showWarning(STAGE_TEXT[stage], 8000);
+            }
+            if (stage > stageNow) stageNow = stage;
+        }
     } catch (e) { /* keep monitoring even if one report fails */ }
+    if (typeof playAlarm === "function") playAlarm(sound);
 }
 
 function evaluate(conditions) {

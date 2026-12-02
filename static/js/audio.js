@@ -32,7 +32,8 @@ function setAudioStatus(text, cls) {
     if (el) { el.textContent = text; el.className = "pill " + cls; }
 }
 
-function audioFire(type) {
+    function audioFire(type) {
+    if (typeof alarmActive === "function" && alarmActive()) return false;   // ignore our own alarm
     var now = Date.now();
     if (aud.lastSent[type] && now - aud.lastSent[type] < AUD.cooldownMs) return false;
     aud.lastSent[type] = now;
