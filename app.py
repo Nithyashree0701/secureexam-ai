@@ -8,6 +8,13 @@ import time
 from datetime import datetime, timedelta
 from functools import wraps
 from pathlib import Path
+import os
+from dotenv import load_dotenv
+
+
+from flask_limiter import Limiter
+from flask_limiter.util import get_remote_address
+from flask_wtf.csrf import CSRFError, CSRFProtect
 
 import cv2
 from flask import (Flask, Response, abort, flash, jsonify, redirect, render_template,
@@ -16,10 +23,22 @@ from werkzeug.security import check_password_hash, generate_password_hash
 
 from modules import audio, deepfake, face_auth, objects, risk
 from modules.db import get_db, init_db
-
+load_dotenv()
 app = Flask(__name__)
-app.secret_key = "change-this-later"      # moved to a .env file in the final cleanup phase
-app.config["MAX_CONTENT_LENGTH"] = 3 * 1024 * 1024  # reject uploads over 3 MB
+app.secret_key = os.environ.get("SECRET_KEY")
+if not app.secret_key:
+    raise RuntimeError("SECRET_KEY is not set. Copy .env.example to .env and set a value.")
+
+app.config.update(
+    MAX_CONTENT_LENGTH=3 * 1024 * 1024,          # reject uploads over 3 MB
+    SESSION_COOKIE_HTTPONLY=True,                # JavaScript cannot read the session cookie
+    SESSION_COOKIE_SAMESITE="Lax",               # not sent on cross-site form posts
+    SESSION_COOKIE_SECURE=os.environ.get("COOKIE_SECURE") == "1",   # set to 1 when you use HTTPS
+    WTF_CSRF_TIME_LIMIT=None,                    # token lasts as long as the session, so long exams work
+)
+
+csrf = CSRFProtect(app)
+limiter = Limiter(get_remote_address, app=app, storage_uri="memory://")   # no default limits
 
 BASE_DIR = Path(__file__).resolve().parent
 EVIDENCE_DIR = BASE_DIR / "evidence"
@@ -66,7 +85,29 @@ STATUS_LABELS = {
 }
 
 init_db()
+@app.errorhandler(CSRFError)
+def csrf_failed(error):
+    if request.path.startswith(("/api/", "/admin/api/")):
+        return jsonify(ok=False, message="Your session expired. Please reload the page."), 400
+    flash("Your session expired or the form was not valid. Please try again.", "error")
+    return redirect(request.referrer or url_for("home"))
 
+
+@app.errorhandler(429)
+def too_many_requests(error):
+    if request.path.startswith(("/api/", "/admin/api/")):
+        return jsonify(ok=False, message="Too many requests."), 429
+    flash("Too many attempts. Please wait a few minutes and try again.", "error")
+    return redirect(request.path)
+
+
+@app.after_request
+def security_headers(response):
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "same-origin")
+    response.headers.setdefault("Permissions-Policy", "camera=(self), microphone=(self), fullscreen=(self)")
+    return response
 
 # ---------------------------------------------------------------- access control
 def login_required(view):
@@ -219,6 +260,7 @@ def home():
 
 
 @app.route("/register", methods=["GET", "POST"])
+@limiter.limit("10 per hour", methods=["POST"])
 def register():
     if request.method == "POST":
         name = request.form["full_name"].strip()
@@ -263,7 +305,14 @@ def register():
     return render_template("register.html")
 
 
+def login_email_key():
+    return request.form.get("email", "").strip().lower() or get_remote_address()
+
+
 @app.route("/login", methods=["GET", "POST"])
+@limiter.limit("10 per 5 minutes", methods=["POST"], deduct_when=lambda r: r.status_code == 200)
+@limiter.limit("5 per 15 minutes", methods=["POST"], key_func=login_email_key,
+               deduct_when=lambda r: r.status_code == 200)
 def login():
     if request.method == "POST":
         email = request.form["email"].strip().lower()
@@ -278,6 +327,7 @@ def login():
         conn.close()
 
         if user and check_password_hash(user["password_hash"], password):
+            session.clear()                      # new session on login, which prevents session fixation
             session["user_id"] = user["id"]
             session["name"] = user["full_name"]
             session["role"] = user["role"]
